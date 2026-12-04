@@ -1,0 +1,365 @@
+[
+  {
+    "task_id": "repo_01_paginator_bounds",
+    "prompt": "Running pytest shows failures in our pagination package. Inspect the repository, fix the bug in src/, and verify all tests pass.",
+    "files": {
+      "src/__init__.py": "",
+      "src/math_helpers.py": "import math\n\ndef total_pages(total_items: int, page_size: int) -> int:\n    if page_size <= 0:\n        raise ValueError('page_size must be positive')\n    if total_items == 0:\n        return 1\n    return math.ceil(total_items / page_size)\n",
+      "src/paginator.py": "from src.math_helpers import total_pages\n\ndef get_page(items: list, page: int, page_size: int) -> dict:\n    pages = total_pages(len(items), page_size)\n    if page < 1 or page >= pages:\n        raise IndexError('page out of range')\n    start = (page - 1) * page_size\n    end = start + page_size - 1\n    return {'items': items[start:end], 'page': page, 'total_pages': pages}\n"
+    },
+    "test_files": {
+      "tests/test_paginator.py": "import pytest\nfrom src.paginator import get_page\n\ndef test_first_and_last_page():\n    data = [10, 20, 30, 40, 50]\n    first = get_page(data, 1, 2)\n    assert first['items'] == [10, 20]\n    last = get_page(data, 3, 2)\n    assert last['items'] == [50]\n    assert last['total_pages'] == 3\n\ndef test_empty_list_page_one():\n    res = get_page([], 1, 5)\n    assert res['items'] == []\n    assert res['total_pages'] == 1\n"
+    },
+    "gold_patch": {
+      "src/paginator.py": "from src.math_helpers import total_pages\n\ndef get_page(items: list, page: int, page_size: int) -> dict:\n    pages = total_pages(len(items), page_size)\n    if page < 1 or page > pages:\n        raise IndexError('page out of range')\n    start = (page - 1) * page_size\n    end = start + page_size\n    return {'items': items[start:end], 'page': page, 'total_pages': pages}\n"
+    }
+  },
+  {
+    "task_id": "repo_02_lru_cache_update",
+    "prompt": "Our LRU cache evicts the wrong key after updating an existing entry. Run pytest, find the root cause in src/, and fix it.",
+    "files": {
+      "src/__init__.py": "",
+      "src/storage.py": "from collections import OrderedDict\n\nclass BackingStore:\n    def __init__(self):\n        self.data = OrderedDict()\n",
+      "src/lru.py": "from src.storage import BackingStore\n\nclass LRUCache:\n    def __init__(self, capacity: int):\n        self.capacity = capacity\n        self.store = BackingStore()\n\n    def get(self, key):\n        if key not in self.store.data:\n            return None\n        self.store.data.move_to_end(key)\n        return self.store.data[key]\n\n    def put(self, key, value):\n        if key in self.store.data:\n            self.store.data[key] = value\n            return\n        if len(self.store.data) >= self.capacity:\n            self.store.data.popitem(last=False)\n        self.store.data[key] = value\n"
+    },
+    "test_files": {
+      "tests/test_lru.py": "from src.lru import LRUCache\n\ndef test_evicts_least_recently_updated():\n    c = LRUCache(2)\n    c.put('a', 1)\n    c.put('b', 2)\n    c.put('a', 10)\n    c.put('c', 3)\n    assert c.get('a') == 10\n    assert c.get('b') is None\n    assert c.get('c') == 3\n"
+    },
+    "gold_patch": {
+      "src/lru.py": "from src.storage import BackingStore\n\nclass LRUCache:\n    def __init__(self, capacity: int):\n        self.capacity = capacity\n        self.store = BackingStore()\n\n    def get(self, key):\n        if key not in self.store.data:\n            return None\n        self.store.data.move_to_end(key)\n        return self.store.data[key]\n\n    def put(self, key, value):\n        if key in self.store.data:\n            self.store.data[key] = value\n            self.store.data.move_to_end(key)\n            return\n        if len(self.store.data) >= self.capacity:\n            self.store.data.popitem(last=False)\n        self.store.data[key] = value\n"
+    }
+  },
+  {
+    "task_id": "repo_03_env_config_merge",
+    "prompt": "Nested configuration overrides are mutating default settings across instances and dropping boolean False values. Fix the config loader so pytest passes.",
+    "files": {
+      "src/__init__.py": "",
+      "src/defaults.py": "DEFAULT_CONFIG = {\n    'retries': 3,\n    'tls': {'verify': True, 'timeout': 10},\n}\n",
+      "src/loader.py": "from src.defaults import DEFAULT_CONFIG\n\ndef build_config(overrides: dict | None = None) -> dict:\n    cfg = DEFAULT_CONFIG.copy()\n    if not overrides:\n        return cfg\n    for k, v in overrides.items():\n        if isinstance(v, dict) and isinstance(cfg.get(k), dict):\n            for sk, sv in v.items():\n                if sv:\n                    cfg[k][sk] = sv\n        elif v:\n            cfg[k] = v\n    return cfg\n"
+    },
+    "test_files": {
+      "tests/test_loader.py": "from src.loader import build_config\n\ndef test_false_and_zero_preserved_without_mutating_defaults():\n    c1 = build_config({'retries': 0, 'tls': {'verify': False}})\n    assert c1['retries'] == 0\n    assert c1['tls']['verify'] is False\n    assert c1['tls']['timeout'] == 10\n    c2 = build_config()\n    assert c2['tls']['verify'] is True\n    assert c2['retries'] == 3\n"
+    },
+    "gold_patch": {
+      "src/loader.py": "import copy\nfrom src.defaults import DEFAULT_CONFIG\n\ndef build_config(overrides: dict | None = None) -> dict:\n    cfg = copy.deepcopy(DEFAULT_CONFIG)\n    if not overrides:\n        return cfg\n    for k, v in overrides.items():\n        if isinstance(v, dict) and isinstance(cfg.get(k), dict):\n            for sk, sv in v.items():\n                if sv is not None:\n                    cfg[k][sk] = sv\n        elif v is not None:\n            cfg[k] = v\n    return cfg\n"
+    }
+  },
+  {
+    "task_id": "repo_04_semver_prerelease",
+    "prompt": "Semantic version sorting in src/semver.py orders pre-release tags above stable releases and compares numeric segments lexically. Fix the bug so all tests pass.",
+    "files": {
+      "src/__init__.py": "",
+      "src/parser.py": "def split_version(ver: str) -> tuple[tuple[str, ...], str]:\n    if '-' in ver:\n        core, pre = ver.split('-', 1)\n    else:\n        core, pre = ver, ''\n    return tuple(core.split('.')), pre\n",
+      "src/semver.py": "from src.parser import split_version\n\ndef sort_versions(versions: list[str]) -> list[str]:\n    def key_fn(v: str):\n        core, pre = split_version(v)\n        return (core, bool(pre), pre)\n    return sorted(versions, key=key_fn)\n"
+    },
+    "test_files": {
+      "tests/test_semver.py": "from src.semver import sort_versions\n\ndef test_semver_ordering():\n    raw = ['1.10.0', '1.2.0', '1.0.0', '1.0.0-alpha', '1.0.0-beta']\n    assert sort_versions(raw) == ['1.0.0-alpha', '1.0.0-beta', '1.0.0', '1.2.0', '1.10.0']\n"
+    },
+    "gold_patch": {
+      "src/semver.py": "from src.parser import split_version\n\ndef sort_versions(versions: list[str]) -> list[str]:\n    def key_fn(v: str):\n        core, pre = split_version(v)\n        nums = tuple(int(x) for x in core)\n        is_release = 1 if pre == '' else 0\n        return (nums, is_release, pre)\n    return sorted(versions, key=key_fn)\n"
+    }
+  },
+  {
+    "task_id": "repo_05_csv_quoted_commas",
+    "prompt": "Our lightweight CSV reader breaks when fields contain quoted commas or escaped double quotes. Inspect src/ and make pytest pass.",
+    "files": {
+      "src/__init__.py": "",
+      "src/schema.py": "def normalize_header(cols: list[str]) -> list[str]:\n    return [c.strip().lower() for c in cols]\n",
+      "src/reader.py": "from src.schema import normalize_header\n\ndef parse_records(text: str) -> list[dict]:\n    lines = [ln for ln in text.strip().splitlines() if ln.strip()]\n    if not lines:\n        return []\n    headers = normalize_header(lines[0].split(','))\n    out = []\n    for ln in lines[1:]:\n        vals = [v.strip().strip('\"') for v in ln.split(',')]\n        out.append(dict(zip(headers, vals)))\n    return out\n"
+    },
+    "test_files": {
+      "tests/test_reader.py": "from src.reader import parse_records\n\ndef test_quoted_commas_and_quotes():\n    raw = 'Name,Note\\n\"Ada, Countess\",\"Said \"\"hi\"\"\"\\nBob,Plain'\n    rows = parse_records(raw)\n    assert rows == [\n        {'name': 'Ada, Countess', 'note': 'Said \"hi\"'},\n        {'name': 'Bob', 'note': 'Plain'},\n    ]\n"
+    },
+    "gold_patch": {
+      "src/reader.py": "import csv\nimport io\nfrom src.schema import normalize_header\n\ndef parse_records(text: str) -> list[dict]:\n    stripped = text.strip()\n    if not stripped:\n        return []\n    reader = csv.reader(io.StringIO(stripped))\n    rows = [r for r in reader if any(cell.strip() for cell in r)]\n    if not rows:\n        return []\n    headers = normalize_header(rows[0])\n    return [dict(zip(headers, [c.strip() for c in r])) for r in rows[1:]]\n"
+    }
+  },
+  {
+    "task_id": "repo_06_url_router_params",
+    "prompt": "Dynamic route matching in src/router.py matches partial path prefixes and fails to prefer static routes over parameterized routes. Fix the router so pytest passes.",
+    "files": {
+      "src/__init__.py": "",
+      "src/pattern.py": "import re\n\ndef compile_route(template: str) -> tuple[re.Pattern, int]:\n    parts = [p for p in template.strip('/').split('/') if p]\n    regex_parts = []\n    static_count = 0\n    for p in parts:\n        if p.startswith(':'):\n            regex_parts.append(f'(?P<{p[1:]}>[^/]+)')\n        else:\n            static_count += 1\n            regex_parts.append(re.escape(p))\n    pat = '/' + '/'.join(regex_parts)\n    return re.compile(pat), static_count\n",
+      "src/router.py": "from src.pattern import compile_route\n\nclass Router:\n    def __init__(self):\n        self.routes = []\n\n    def add(self, template: str, handler: str):\n        regex, static_count = compile_route(template)\n        self.routes.append((static_count, regex, handler))\n\n    def resolve(self, path: str) -> tuple[str | None, dict]:\n        for _, regex, handler in self.routes:\n            m = regex.match(path)\n            if m:\n                return handler, m.groupdict()\n        return None, {}\n"
+    },
+    "test_files": {
+      "tests/test_router.py": "from src.router import Router\n\ndef test_static_precedence_and_exact_match():\n    r = Router()\n    r.add('/users/:id', 'user_detail')\n    r.add('/users/me', 'current_user')\n    assert r.resolve('/users/me') == ('current_user', {})\n    assert r.resolve('/users/42') == ('user_detail', {'id': '42'})\n    assert r.resolve('/users/42/settings') == (None, {})\n"
+    },
+    "gold_patch": {
+      "src/pattern.py": "import re\n\ndef compile_route(template: str) -> tuple[re.Pattern, int]:\n    parts = [p for p in template.strip('/').split('/') if p]\n    regex_parts = []\n    static_count = 0\n    for p in parts:\n        if p.startswith(':'):\n            regex_parts.append(f'(?P<{p[1:]}>[^/]+)')\n        else:\n            static_count += 1\n            regex_parts.append(re.escape(p))\n    pat = '^/' + '/'.join(regex_parts) + '$'\n    return re.compile(pat), static_count\n",
+      "src/router.py": "from src.pattern import compile_route\n\nclass Router:\n    def __init__(self):\n        self.routes = []\n\n    def add(self, template: str, handler: str):\n        regex, static_count = compile_route(template)\n        self.routes.append((static_count, regex, handler))\n\n    def resolve(self, path: str) -> tuple[str | None, dict]:\n        for _, regex, handler in sorted(self.routes, key=lambda x: -x[0]):\n            m = regex.match(path)\n            if m:\n                return handler, m.groupdict()\n        return None, {}\n"
+    }
+  },
+  {
+    "task_id": "repo_07_token_bucket_refill",
+    "prompt": "Our token bucket rate limiter loses fractional token accumulation across short intervals and exceeds max burst capacity. Fix src/limiter.py so pytest passes.",
+    "files": {
+      "src/__init__.py": "",
+      "src/clock.py": "class ManualClock:\n    def __init__(self, now: float = 0.0):\n        self.now = now\n    def advance(self, dt: float):\n        self.now += dt\n",
+      "src/limiter.py": "class TokenBucket:\n    def __init__(self, rate_per_sec: float, capacity: int, clock):\n        self.rate = rate_per_sec\n        self.capacity = capacity\n        self.clock = clock\n        self.tokens = float(capacity)\n        self.last_ts = clock.now\n\n    def allow(self, cost: int = 1) -> bool:\n        elapsed = self.clock.now - self.last_ts\n        added = int(elapsed * self.rate)\n        self.tokens = self.tokens + added\n        self.last_ts = self.clock.now\n        if self.tokens >= cost:\n            self.tokens -= cost\n            return True\n        return False\n"
+    },
+    "test_files": {
+      "tests/test_limiter.py": "from src.clock import ManualClock\nfrom src.limiter import TokenBucket\n\ndef test_fractional_refill_and_cap():\n    clk = ManualClock(0.0)\n    tb = TokenBucket(rate_per_sec=2.0, capacity=3, clock=clk)\n    assert tb.allow(3) is True\n    assert tb.allow(1) is False\n    clk.advance(0.3)\n    assert tb.allow(1) is False\n    clk.advance(0.3)\n    assert tb.allow(1) is True\n    clk.advance(10.0)\n    assert tb.allow(4) is False\n    assert tb.allow(3) is True\n"
+    },
+    "gold_patch": {
+      "src/limiter.py": "class TokenBucket:\n    def __init__(self, rate_per_sec: float, capacity: int, clock):\n        self.rate = rate_per_sec\n        self.capacity = capacity\n        self.clock = clock\n        self.tokens = float(capacity)\n        self.last_ts = clock.now\n\n    def allow(self, cost: int = 1) -> bool:\n        elapsed = self.clock.now - self.last_ts\n        self.tokens = min(float(self.capacity), self.tokens + elapsed * self.rate)\n        self.last_ts = self.clock.now\n        if self.tokens >= cost:\n            self.tokens -= cost\n            return True\n        return False\n"
+    }
+  },
+  {
+    "task_id": "repo_08_topo_cycle_detection",
+    "prompt": "Topological task ordering hangs or returns incomplete lists when a dependency graph has a cycle or isolated nodes. Inspect src/ and fix the bug.",
+    "files": {
+      "src/__init__.py": "",
+      "src/errors.py": "class CycleError(Exception):\n    pass\n",
+      "src/graph.py": "from collections import deque\nfrom src.errors import CycleError\n\ndef build_execution_order(deps: dict[str, list[str]]) -> list[str]:\n    # deps[task] = list of prerequisite tasks that must run BEFORE task\n    in_deg = {k: len(v) for k, v in deps.items()}\n    q = deque([k for k, d in in_deg.items() if d == 0])\n    order = []\n    while q:\n        node = q.popleft()\n        order.append(node)\n        for target, reqs in deps.items():\n            if node in reqs:\n                in_deg[target] -= 1\n                if in_deg[target] == 0:\n                    q.append(target)\n    return order\n"
+    },
+    "test_files": {
+      "tests/test_graph.py": "import pytest\nfrom src.errors import CycleError\nfrom src.graph import build_execution_order\n\ndef test_valid_order_with_unlisted_prereq():\n    order = build_execution_order({'deploy': ['build'], 'build': ['lint']})\n    assert order == ['lint', 'build', 'deploy']\n\ndef test_raises_on_cycle():\n    with pytest.raises(CycleError):\n        build_execution_order({'a': ['b'], 'b': ['a']})\n"
+    },
+    "gold_patch": {
+      "src/graph.py": "from collections import deque\nfrom src.errors import CycleError\n\ndef build_execution_order(deps: dict[str, list[str]]) -> list[str]:\n    all_nodes = set(deps.keys())\n    for reqs in deps.values():\n        all_nodes.update(reqs)\n    normalized = {n: list(dict.fromkeys(deps.get(n, []))) for n in sorted(all_nodes)}\n    in_deg = {n: len(reqs) for n, reqs in normalized.items()}\n    q = deque([n for n, d in in_deg.items() if d == 0])\n    order = []\n    while q:\n        node = q.popleft()\n        order.append(node)\n        for target, reqs in normalized.items():\n            if node in reqs:\n                in_deg[target] -= 1\n                if in_deg[target] == 0:\n                    q.append(target)\n    if len(order) != len(normalized):\n        raise CycleError('Dependency cycle detected')\n    return order\n"
+    }
+  },
+  {
+    "task_id": "repo_09_cart_discount_rounding",
+    "prompt": "Order total calculations in our checkout package apply percentage coupons after flat vouchers in the wrong order and allow negative totals. Fix src/ so pytest passes.",
+    "files": {
+      "src/__init__.py": "",
+      "src/models.py": "from dataclasses import dataclass\n\n@dataclass\nclass LineItem:\n    sku: str\n    unit_cents: int\n    qty: int\n",
+      "src/checkout.py": "from src.models import LineItem\n\ndef compute_total_cents(items: list[LineItem], pct_off: int = 0, voucher_cents: int = 0) -> int:\n    # Business rule: apply percentage discount to subtotal first (rounded half-up to nearest cent),\n    # then subtract voucher_cents, floored at 0.\n    subtotal = sum(i.unit_cents * i.qty for i in items)\n    after_voucher = subtotal - voucher_cents\n    discounted = int(after_voucher * (100 - pct_off) / 100)\n    return discounted\n"
+    },
+    "test_files": {
+      "tests/test_checkout.py": "from src.models import LineItem\nfrom src.checkout import compute_total_cents\n\ndef test_percentage_then_voucher_and_floor():\n    items = [LineItem('book', 1500, 1), LineItem('pen', 255, 1)]\n    # subtotal = 1755, 10% off -> 1755 * 90 / 100 = 1579.5 -> 1580, minus 500 = 1080\n    assert compute_total_cents(items, pct_off=10, voucher_cents=500) == 1080\n    assert compute_total_cents(items, pct_off=0, voucher_cents=5000) == 0\n"
+    },
+    "gold_patch": {
+      "src/checkout.py": "from decimal import Decimal, ROUND_HALF_UP\nfrom src.models import LineItem\n\ndef compute_total_cents(items: list[LineItem], pct_off: int = 0, voucher_cents: int = 0) -> int:\n    subtotal = sum(i.unit_cents * i.qty for i in items)\n    after_pct = int((Decimal(subtotal) * Decimal(100 - pct_off) / Decimal(100)).quantize(Decimal('1'), rounding=ROUND_HALF_UP))\n    return max(0, after_pct - voucher_cents)\n"
+    }
+  },
+  {
+    "task_id": "repo_10_markdown_links_codeblock",
+    "prompt": "Our markdown link extractor picks up fake links inside fenced code blocks and image tags. Fix src/extractor.py so all tests pass.",
+    "files": {
+      "src/__init__.py": "",
+      "src/clean.py": "import re\n\ndef strip_fenced_blocks(md: str) -> str:\n    return re.sub(r'```.*?```', '', md)\n",
+      "src/extractor.py": "import re\nfrom src.clean import strip_fenced_blocks\n\ndef extract_links(md: str) -> list[tuple[str, str]]:\n    cleaned = strip_fenced_blocks(md)\n    return re.findall(r'\\[([^\\]]+)\\]\\(([^)]+)\\)', cleaned)\n"
+    },
+    "test_files": {
+      "tests/test_extractor.py": "from src.extractor import extract_links\n\ndef test_ignores_multiline_fences_and_images():\n    doc = '''Read [Docs](https://example.com/docs) and ![Logo](https://example.com/logo.png).\n```python\n# [Fake](https://fake.example)\n```\nSee `inline [nope](https://nope)` or [API](https://example.com/api).'''\n    assert extract_links(doc) == [\n        ('Docs', 'https://example.com/docs'),\n        ('API', 'https://example.com/api'),\n    ]\n"
+    },
+    "gold_patch": {
+      "src/clean.py": "import re\n\ndef strip_fenced_blocks(md: str) -> str:\n    no_fence = re.sub(r'```.*?```', '', md, flags=re.DOTALL)\n    return re.sub(r'`[^`]*`', '', no_fence)\n",
+      "src/extractor.py": "import re\nfrom src.clean import strip_fenced_blocks\n\ndef extract_links(md: str) -> list[tuple[str, str]]:\n    cleaned = strip_fenced_blocks(md)\n    return re.findall(r'(?<!!)\\[([^\\]]+)\\]\\(([^)]+)\\)', cleaned)\n"
+    }
+  },
+  {
+    "task_id": "repo_11_event_emitter_once",
+    "prompt": "Removing or triggering one-time listeners during emission raises RuntimeError or skips the following listener. Fix src/events.py so pytest passes.",
+    "files": {
+      "src/__init__.py": "",
+      "src/events.py": "from collections import defaultdict\n\nclass EventBus:\n    def __init__(self):\n        self._subs = defaultdict(list)\n\n    def on(self, event: str, fn):\n        self._subs[event].append((fn, False))\n\n    def once(self, event: str, fn):\n        self._subs[event].append((fn, True))\n\n    def emit(self, event: str, payload=None):\n        for idx, (fn, is_once) in enumerate(self._subs[event]):\n            fn(payload)\n            if is_once:\n                self._subs[event].pop(idx)\n"
+    },
+    "test_files": {
+      "tests/test_events.py": "from src.events import EventBus\n\ndef test_once_does_not_skip_next_listener():\n    bus = EventBus()\n    seen = []\n    bus.once('ping', lambda x: seen.append(('once1', x)))\n    bus.once('ping', lambda x: seen.append(('once2', x)))\n    bus.on('ping', lambda x: seen.append(('always', x)))\n    bus.emit('ping', 1)\n    bus.emit('ping', 2)\n    assert seen == [('once1', 1), ('once2', 1), ('always', 1), ('always', 2)]\n"
+    },
+    "gold_patch": {
+      "src/events.py": "from collections import defaultdict\n\nclass EventBus:\n    def __init__(self):\n        self._subs = defaultdict(list)\n\n    def on(self, event: str, fn):\n        self._subs[event].append((fn, False))\n\n    def once(self, event: str, fn):\n        self._subs[event].append((fn, True))\n\n    def emit(self, event: str, payload=None):\n        current = list(self._subs[event])\n        self._subs[event] = [(fn, is_once) for fn, is_once in current if not is_once]\n        for fn, _ in current:\n            fn(payload)\n"
+    }
+  },
+  {
+    "task_id": "repo_12_retry_backoff_filter",
+    "prompt": "Our retry decorator retries non-retryable ValueErrors and sleeps once even after the final failed attempt. Fix src/retry.py so pytest passes.",
+    "files": {
+      "src/__init__.py": "",
+      "src/retry.py": "def run_with_retry(fn, max_attempts: int, base_delay: float, retry_on: tuple[type[Exception], ...], sleep_fn):\n    last_err = None\n    for attempt in range(max_attempts):\n        try:\n            return fn()\n        except Exception as exc:\n            last_err = exc\n            sleep_fn(base_delay * (2 ** attempt))\n    raise last_err\n"
+    },
+    "test_files": {
+      "tests/test_retry.py": "import pytest\nfrom src.retry import run_with_retry\n\ndef test_only_retries_matching_exceptions_and_no_trailing_sleep():\n    sleeps = []\n    calls = 0\n    def flaky():\n        nonlocal calls\n        calls += 1\n        raise TimeoutError('slow')\n    with pytest.raises(TimeoutError):\n        run_with_retry(flaky, max_attempts=3, base_delay=0.5, retry_on=(TimeoutError,), sleep_fn=sleeps.append)\n    assert calls == 3\n    assert sleeps == [0.5, 1.0]\n\ndef test_non_retryable_raises_immediately():\n    sleeps = []\n    with pytest.raises(ValueError):\n        run_with_retry(lambda: (_ for _ in ()).throw(ValueError('bad')), 3, 1.0, (TimeoutError,), sleeps.append)\n    assert sleeps == []\n"
+    },
+    "gold_patch": {
+      "src/retry.py": "def run_with_retry(fn, max_attempts: int, base_delay: float, retry_on: tuple[type[Exception], ...], sleep_fn):\n    for attempt in range(max_attempts):\n        try:\n            return fn()\n        except retry_on as exc:\n            if attempt == max_attempts - 1:\n                raise\n            sleep_fn(base_delay * (2 ** attempt))\n"
+    }
+  },
+  {
+    "task_id": "repo_13_env_interpolation",
+    "prompt": "Template variable expansion in src/env_expand.py fails on default fallback syntax ${VAR:-default} when VAR is set to an empty string vs unset. Inspect tests and fix src/.",
+    "files": {
+      "src/__init__.py": "",
+      "src/env_expand.py": "import re\n\nPATTERN = re.compile(r'\\$\\{([A-Z0-9_]+)(?::-([^}]*))?\\}')\n\ndef expand_template(text: str, env: dict[str, str]) -> str:\n    def repl(m):\n        name, fallback = m.group(1), m.group(2)\n        if name in env:\n            return env[name]\n        return fallback or ''\n    return PATTERN.sub(repl, text)\n"
+    },
+    "test_files": {
+      "tests/test_env_expand.py": "import pytest\nfrom src.env_expand import expand_template\n\ndef test_colon_dash_uses_default_on_empty_and_missing():\n    assert expand_template('host=${HOST:-localhost}:${PORT:-8080}', {'HOST': ''}) == 'host=localhost:8080'\n    assert expand_template('host=${HOST:-localhost}', {'HOST': 'db.internal'}) == 'host=db.internal'\n\ndef test_missing_without_default_raises_keyerror():\n    with pytest.raises(KeyError):\n        expand_template('secret=${API_KEY}', {})\n"
+    },
+    "gold_patch": {
+      "src/env_expand.py": "import re\n\nPATTERN = re.compile(r'\\$\\{([A-Z0-9_]+)(:-([^}]*))?\\}')\n\ndef expand_template(text: str, env: dict[str, str]) -> str:\n    def repl(m):\n        name, has_default, fallback = m.group(1), m.group(2) is not None, m.group(3)\n        val = env.get(name)\n        if has_default:\n            return val if val else (fallback or '')\n        if name not in env:\n            raise KeyError(name)\n        return val\n    return PATTERN.sub(repl, text)\n"
+    }
+  },
+  {
+    "task_id": "repo_14_ini_inline_comments",
+    "prompt": "Our INI file parser strips semicolons and hashes even when they appear inside quoted string values, and ignores section case normalization. Fix src/ini.py so pytest passes.",
+    "files": {
+      "src/__init__.py": "",
+      "src/ini.py": "def parse_ini(raw: str) -> dict[str, dict[str, str]]:\n    data: dict[str, dict[str, str]] = {}\n    section = 'default'\n    for line in raw.splitlines():\n        clean = line.split('#')[0].split(';')[0].strip()\n        if not clean:\n            continue\n        if clean.startswith('[') and clean.endswith(']'):\n            section = clean[1:-1].strip()\n            data.setdefault(section, {})\n        elif '=' in clean:\n            k, v = clean.split('=', 1)\n            data.setdefault(section, {})[k.strip()] = v.strip().strip('\"')\n    return data\n"
+    },
+    "test_files": {
+      "tests/test_ini.py": "from src.ini import parse_ini\n\ndef test_quoted_semicolon_and_lowercase_sections():\n    sample = '''[Database]\ndsn = \"host=db;port=5432\" ; connection string\nuser = admin # primary\n'''\n    parsed = parse_ini(sample)\n    assert parsed == {'database': {'dsn': 'host=db;port=5432', 'user': 'admin'}}\n"
+    },
+    "gold_patch": {
+      "src/ini.py": "def _strip_comment(line: str) -> str:\n    in_quotes = False\n    out = []\n    for ch in line:\n        if ch == '\"':\n            in_quotes = not in_quotes\n        if not in_quotes and ch in ('#', ';'):\n            break\n        out.append(ch)\n    return ''.join(out).strip()\n\ndef parse_ini(raw: str) -> dict[str, dict[str, str]]:\n    data: dict[str, dict[str, str]] = {}\n    section = 'default'\n    for line in raw.splitlines():\n        clean = _strip_comment(line)\n        if not clean:\n            continue\n        if clean.startswith('[') and clean.endswith(']'):\n            section = clean[1:-1].strip().lower()\n            data.setdefault(section, {})\n        elif '=' in clean:\n            k, v = clean.split('=', 1)\n            val = v.strip()\n            if len(val) >= 2 and val[0] == '\"' and val[-1] == '\"':\n                val = val[1:-1]\n            data.setdefault(section, {})[k.strip()] = val\n    return data\n"
+    }
+  },
+  {
+    "task_id": "repo_15_inventory_reservation",
+    "prompt": "Partial stock failures in reserve_all leave half-applied reservations in warehouse state instead of rolling back atomically. Fix src/warehouse.py so pytest passes.",
+    "files": {
+      "src/__init__.py": "",
+      "src/warehouse.py": "class OutOfStockError(Exception):\n    pass\n\nclass Warehouse:\n    def __init__(self, stock: dict[str, int]):\n        self.stock = dict(stock)\n\n    def reserve_all(self, order: dict[str, int]) -> None:\n        for sku, qty in order.items():\n            if qty <= 0:\n                raise ValueError('qty must be positive')\n            if self.stock.get(sku, 0) < qty:\n                raise OutOfStockError(sku)\n            self.stock[sku] -= qty\n"
+    },
+    "test_files": {
+      "tests/test_warehouse.py": "import pytest\nfrom src.warehouse import Warehouse, OutOfStockError\n\ndef test_atomic_rollback_on_missing_second_item():\n    w = Warehouse({'apple': 5, 'pear': 1})\n    with pytest.raises(OutOfStockError):\n        w.reserve_all({'apple': 3, 'pear': 4})\n    assert w.stock == {'apple': 5, 'pear': 1}\n    w.reserve_all({'apple': 3, 'pear': 1})\n    assert w.stock == {'apple': 2, 'pear': 0}\n"
+    },
+    "gold_patch": {
+      "src/warehouse.py": "class OutOfStockError(Exception):\n    pass\n\nclass Warehouse:\n    def __init__(self, stock: dict[str, int]):\n        self.stock = dict(stock)\n\n    def reserve_all(self, order: dict[str, int]) -> None:\n        for sku, qty in order.items():\n            if qty <= 0:\n                raise ValueError('qty must be positive')\n            if self.stock.get(sku, 0) < qty:\n                raise OutOfStockError(sku)\n        for sku, qty in order.items():\n            self.stock[sku] -= qty\n"
+    }
+  },
+  {
+    "task_id": "repo_16_cron_field_Step",
+    "prompt": "Cron minute expansion in src/cron.py handles star steps differently from range steps like 10-20/5 and rejects wrap validation. Fix src/cron.py so pytest passes.",
+    "files": {
+      "src/__init__.py": "",
+      "src/cron.py": "def expand_field(expr: str, min_val: int = 0, max_val: int = 59) -> list[int]:\n    result = set()\n    for part in expr.split(','):\n        if '/' in part:\n            base, step_s = part.split('/', 1)\n            step = int(step_s)\n            start, end = min_val, max_val\n            result.update(range(start, end + 1, step))\n        elif '-' in part:\n            a, b = map(int, part.split('-', 1))\n            result.update(range(a, b))\n        elif part == '*':\n            result.update(range(min_val, max_val + 1))\n        else:\n            result.add(int(part))\n    return sorted(result)\n"
+    },
+    "test_files": {
+      "tests/test_cron.py": "import pytest\nfrom src.cron import expand_field\n\ndef test_range_and_range_step():\n    assert expand_field('10-20/5', 0, 59) == [10, 15, 20]\n    assert expand_field('1-3,5', 0, 59) == [1, 2, 3, 5]\n\ndef test_out_of_bounds_raises():\n    with pytest.raises(ValueError):\n        expand_field('65', 0, 59)\n"
+    },
+    "gold_patch": {
+      "src/cron.py": "def expand_field(expr: str, min_val: int = 0, max_val: int = 59) -> list[int]:\n    result = set()\n    for part in expr.split(','):\n        step = 1\n        if '/' in part:\n            part, step_s = part.split('/', 1)\n            step = int(step_s)\n            if step <= 0:\n                raise ValueError('step must be positive')\n        if part == '*':\n            start, end = min_val, max_val\n        elif '-' in part:\n            start, end = map(int, part.split('-', 1))\n        else:\n            start = end = int(part)\n        if start < min_val or end > max_val or start > end:\n            raise ValueError('cron field out of range')\n        result.update(range(start, end + 1, step))\n    return sorted(result)\n"
+    }
+  },
+  {
+    "task_id": "repo_17_log_window_percentile",
+    "prompt": "Latency p95 calculations in src/metrics.py crash on single-element windows and include stale entries outside the cutoff timestamp. Fix src/metrics.py so pytest passes.",
+    "files": {
+      "src/__init__.py": "",
+      "src/metrics.py": "import math\n\nclass LatencyWindow:\n    def __init__(self, window_sec: float):\n        self.window_sec = window_sec\n        self.samples: list[tuple[float, float]] = []\n\n    def record(self, ts: float, ms: float):\n        self.samples.append((ts, ms))\n\n    def p95(self, now: float) -> float | None:\n        cutoff = now - self.window_sec\n        vals = sorted(ms for ts, ms in self.samples if ts > cutoff)\n        if not vals:\n            return None\n        idx = int(0.95 * len(vals))\n        return vals[idx - 1]\n"
+    },
+    "test_files": {
+      "tests/test_metrics.py": "from src.metrics import LatencyWindow\n\ndef test_p95_nearest_rank_and_inclusive_cutoff():\n    w = LatencyWindow(window_sec=10.0)\n    w.record(5.0, 100.0)\n    assert w.p95(15.0) == 100.0\n    assert w.p95(15.1) is None\n    for i in range(1, 21):\n        w.record(20.0, float(i * 10))\n    assert w.p95(25.0) == 190.0\n"
+    },
+    "gold_patch": {
+      "src/metrics.py": "import math\n\nclass LatencyWindow:\n    def __init__(self, window_sec: float):\n        self.window_sec = window_sec\n        self.samples: list[tuple[float, float]] = []\n\n    def record(self, ts: float, ms: float):\n        self.samples.append((ts, ms))\n\n    def p95(self, now: float) -> float | None:\n        cutoff = now - self.window_sec\n        vals = sorted(ms for ts, ms in self.samples if ts >= cutoff)\n        if not vals:\n            return None\n        rank = max(1, math.ceil(0.95 * len(vals)))\n        return vals[rank - 1]\n"
+    }
+  },
+  {
+    "task_id": "repo_18_path_jail_symlink_dots",
+    "prompt": "normalize_rel_path in src/paths.py fails to block ../ traversal hidden after valid subdirectories and collapses leading filename dots. Fix src/paths.py so pytest passes.",
+    "files": {
+      "src/__init__.py": "",
+      "src/paths.py": "def normalize_rel_path(raw: str) -> str:\n    cleaned = raw.strip('/').replace('\\\\', '/')\n    if cleaned.startswith('..'):\n        raise ValueError('traversal blocked')\n    parts = [p.strip('.') for p in cleaned.split('/') if p and p != '.']\n    return '/'.join(parts)\n"
+    },
+    "test_files": {
+      "tests/test_paths.py": "import pytest\nfrom src.paths import normalize_rel_path\n\ndef test_preserves_dotfiles_and_blocks_nested_traversal():\n    assert normalize_rel_path('a/b/../.env') == 'a/.env'\n    with pytest.raises(ValueError):\n        normalize_rel_path('a/../../etc/passwd')\n"
+    },
+    "gold_patch": {
+      "src/paths.py": "def normalize_rel_path(raw: str) -> str:\n    cleaned = raw.replace('\\\\', '/')\n    stack: list[str] = []\n    for part in cleaned.split('/'):\n        if not part or part == '.':\n            continue\n        if part == '..':\n            if not stack:\n                raise ValueError('traversal blocked')\n            stack.pop()\n        else:\n            stack.append(part)\n    return '/'.join(stack)\n"
+    }
+  },
+  {
+    "task_id": "repo_19_batch_chunker_overlap",
+    "prompt": "Sliding window text chunking in src/chunker.py enters an infinite loop when overlap equals or exceeds chunk_size or emits trailing duplicate fragments. Fix src/chunker.py.",
+    "files": {
+      "src/__init__.py": "",
+      "src/chunker.py": "def chunk_tokens(tokens: list[str], chunk_size: int, overlap: int = 0) -> list[list[str]]:\n    if not tokens:\n        return []\n    out = []\n    i = 0\n    step = chunk_size - overlap\n    while i < len(tokens):\n        out.append(tokens[i : i + chunk_size])\n        i += step\n    return out\n"
+    },
+    "test_files": {
+      "tests/test_chunker.py": "import pytest\nfrom src.chunker import chunk_tokens\n\ndef test_sliding_chunks_stop_cleanly_at_end():\n    toks = ['w1', 'w2', 'w3', 'w4', 'w5']\n    assert chunk_tokens(toks, chunk_size=3, overlap=1) == [\n        ['w1', 'w2', 'w3'],\n        ['w3', 'w4', 'w5'],\n    ]\n    with pytest.raises(ValueError):\n        chunk_tokens(toks, chunk_size=3, overlap=3)\n"
+    },
+    "gold_patch": {
+      "src/chunker.py": "def chunk_tokens(tokens: list[str], chunk_size: int, overlap: int = 0) -> list[list[str]]:\n    if chunk_size <= 0 or overlap < 0 or overlap >= chunk_size:\n        raise ValueError('invalid chunk_size or overlap')\n    if not tokens:\n        return []\n    out = []\n    step = chunk_size - overlap\n    i = 0\n    while i < len(tokens):\n        window = tokens[i : i + chunk_size]\n        out.append(window)\n        if i + chunk_size >= len(tokens):\n            break\n        i += step\n    return out\n"
+    }
+  },
+  {
+    "task_id": "repo_20_json_schema_validator",
+    "prompt": "In src/validator.py, Python booleans are wrongly accepted as integer fields because isinstance(True, int) is True in Python. Fix the validator so pytest passes.",
+    "files": {
+      "src/__init__.py": "",
+      "src/types.py": "TYPE_MAP = {\n    'string': str,\n    'integer': int,\n    'boolean': bool,\n}\n",
+      "src/validator.py": "from src.types import TYPE_MAP\n\ndef validate_payload(payload: dict, schema: dict[str, str]) -> list[str]:\n    errors = []\n    for field, kind in schema.items():\n        if field not in payload:\n            errors.append(f'missing:{field}')\n            continue\n        val = payload[field]\n        py_type = TYPE_MAP[kind]\n        if not isinstance(val, py_type):\n            errors.append(f'type:{field}')\n    return errors\n"
+    },
+    "test_files": {
+      "tests/test_validator.py": "from src.validator import validate_payload\n\ndef test_rejects_bool_for_integer_field():\n    schema = {'age': 'integer', 'active': 'boolean', 'name': 'string'}\n    assert validate_payload({'age': True, 'active': True, 'name': 'Sam'}, schema) == ['type:age']\n    assert validate_payload({'age': 29, 'active': False, 'name': 'Sam'}, schema) == []\n"
+    },
+    "gold_patch": {
+      "src/validator.py": "from src.types import TYPE_MAP\n\ndef validate_payload(payload: dict, schema: dict[str, str]) -> list[str]:\n    errors = []\n    for field, kind in schema.items():\n        if field not in payload:\n            errors.append(f'missing:{field}')\n            continue\n        val = payload[field]\n        if kind == 'integer' and isinstance(val, bool):\n            errors.append(f'type:{field}')\n            continue\n        py_type = TYPE_MAP[kind]\n        if not isinstance(val, py_type):\n            errors.append(f'type:{field}')\n    return errors\n"
+    }
+  },
+  {
+    "task_id": "repo_21_diff_hunk_counter",
+    "prompt": "Unified diff line counting in src/diffstat.py miscounts file headers +++ and --- as added and deleted code lines. Fix src/diffstat.py so pytest passes.",
+    "files": {
+      "src/__init__.py": "",
+      "src/diffstat.py": "def summarize_diff(patch: str) -> dict[str, int]:\n    added = 0\n    removed = 0\n    for line in patch.splitlines():\n        if line.startswith('+'):\n            added += 1\n        elif line.startswith('-'):\n            removed += 1\n    return {'added': added, 'removed': removed}\n"
+    },
+    "test_files": {
+      "tests/test_diffstat.py": "from src.diffstat import summarize_diff\n\ndef test_ignores_file_headers_but_counts_triple_plus_code():\n    patch = '''--- a/app.py\n+++ b/app.py\n@@ -1,2 +1,3 @@\n-old = 1\n+new = 2\n+++extra_comment_line\n'''\n    assert summarize_diff(patch) == {'added': 2, 'removed': 1}\n"
+    },
+    "gold_patch": {
+      "src/diffstat.py": "def summarize_diff(patch: str) -> dict[str, int]:\n    added = 0\n    removed = 0\n    in_hunk = False\n    for line in patch.splitlines():\n        if line.startswith('@@'):\n            in_hunk = True\n            continue\n        if line.startswith('diff --git '):\n            in_hunk = False\n            continue\n        if not in_hunk and (line.startswith('+++ ') or line.startswith('--- ')):\n            continue\n        if in_hunk:\n            if line.startswith('+'):\n                added += 1\n            elif line.startswith('-'):\n                removed += 1\n    return {'added': added, 'removed': removed}\n"
+    }
+  },
+  {
+    "task_id": "repo_22_jwt_clock_skew",
+    "prompt": "Token expiry checks in src/auth.py reject tokens right at leeway boundaries and fail to enforce nbf (not-before) claims. Fix src/auth.py so pytest passes.",
+    "files": {
+      "src/__init__.py": "",
+      "src/auth.py": "class TokenExpiredError(Exception):\n    pass\n\ndef verify_claims(claims: dict, now: int, leeway: int = 0) -> bool:\n    exp = claims.get('exp')\n    if exp is not None and now >= exp + leeway:\n        raise TokenExpiredError('expired')\n    return True\n"
+    },
+    "test_files": {
+      "tests/test_auth.py": "import pytest\nfrom src.auth import verify_claims, TokenExpiredError\n\ndef test_exp_and_nbf_with_inclusive_leeway():\n    assert verify_claims({'exp': 100, 'nbf': 50}, now=105, leeway=5) is True\n    assert verify_claims({'exp': 100, 'nbf': 50}, now=45, leeway=5) is True\n    with pytest.raises(TokenExpiredError):\n        verify_claims({'exp': 100}, now=106, leeway=5)\n    with pytest.raises(TokenExpiredError):\n        verify_claims({'nbf': 50}, now=44, leeway=5)\n"
+    },
+    "gold_patch": {
+      "src/auth.py": "class TokenExpiredError(Exception):\n    pass\n\ndef verify_claims(claims: dict, now: int, leeway: int = 0) -> bool:\n    exp = claims.get('exp')\n    if exp is not None and now > exp + leeway:\n        raise TokenExpiredError('expired')\n    nbf = claims.get('nbf')\n    if nbf is not None and now < nbf - leeway:\n        raise TokenExpiredError('not yet valid')\n    return True\n"
+    }
+  },
+  {
+    "task_id": "repo_23_sparse_matrix_transpose",
+    "prompt": "Transposing a sparse matrix in src/sparse.py swaps dimensions wrong on empty matrices and leaves zero-valued entries in storage. Fix src/sparse.py so pytest passes.",
+    "files": {
+      "src/__init__.py": "",
+      "src/sparse.py": "class SparseMatrix:\n    def __init__(self, rows: int, cols: int, entries: dict[tuple[int, int], float] | None = None):\n        self.rows = rows\n        self.cols = cols\n        self.entries = dict(entries or {})\n\n    def transpose(self) -> 'SparseMatrix':\n        flipped = {(c, r): v for (r, c), v in self.entries.items()}\n        return SparseMatrix(self.rows, self.cols, flipped)\n"
+    },
+    "test_files": {
+      "tests/test_sparse.py": "from src.sparse import SparseMatrix\n\ndef test_transpose_shape_and_zero_pruning():\n    m = SparseMatrix(2, 4, {(0, 3): 5.0, (1, 2): 0.0})\n    t = m.transpose()\n    assert (t.rows, t.cols) == (4, 2)\n    assert t.entries == {(3, 0): 5.0}\n"
+    },
+    "gold_patch": {
+      "src/sparse.py": "class SparseMatrix:\n    def __init__(self, rows: int, cols: int, entries: dict[tuple[int, int], float] | None = None):\n        self.rows = rows\n        self.cols = cols\n        self.entries = {k: v for k, v in (entries or {}).items() if v != 0}\n\n    def transpose(self) -> 'SparseMatrix':\n        flipped = {(c, r): v for (r, c), v in self.entries.items() if v != 0}\n        return SparseMatrix(self.cols, self.rows, flipped)\n"
+    }
+  },
+  {
+    "task_id": "repo_24_priority_scheduler_tiebreak",
+    "prompt": "Priority task scheduling in src/scheduler.py crashes with TypeError when two tasks share the same priority and fails to preserve FIFO tie-breaking. Fix src/scheduler.py.",
+    "files": {
+      "src/__init__.py": "",
+      "src/scheduler.py": "import heapq\n\nclass TaskScheduler:\n    def __init__(self):\n        self._heap = []\n\n    def push(self, priority: int, payload: dict):\n        # Higher priority integer should run FIRST; ties broken FIFO.\n        heapq.heappush(self._heap, (priority, payload))\n\n    def pop(self) -> dict:\n        _, payload = heapq.heappop(self._heap)\n        return payload\n"
+    },
+    "test_files": {
+      "tests/test_scheduler.py": "from src.scheduler import TaskScheduler\n\ndef test_highest_priority_first_and_fifo_ties():\n    s = TaskScheduler()\n    s.push(5, {'job': 'first_five'})\n    s.push(10, {'job': 'ten'})\n    s.push(5, {'job': 'second_five'})\n    assert s.pop() == {'job': 'ten'}\n    assert s.pop() == {'job': 'first_five'}\n    assert s.pop() == {'job': 'second_five'}\n"
+    },
+    "gold_patch": {
+      "src/scheduler.py": "import heapq\n\nclass TaskScheduler:\n    def __init__(self):\n        self._heap = []\n        self._seq = 0\n\n    def push(self, priority: int, payload: dict):\n        heapq.heappush(self._heap, (-priority, self._seq, payload))\n        self._seq += 1\n\n    def pop(self) -> dict:\n        _, _, payload = heapq.heappop(self._heap)\n        return payload\n"
+    }
+  },
+  {
+    "task_id": "repo_25_query_string_multivalue",
+    "prompt": "Query string parsing in src/query.py overwrites repeated keys like tag=a&tag=b instead of collecting lists and fails to decode plus signs as spaces. Fix src/query.py.",
+    "files": {
+      "src/__init__.py": "",
+      "src/query.py": "from urllib.parse import unquote\n\ndef parse_query(qs: str) -> dict[str, str | list[str]]:\n    qs = qs.lstrip('?')\n    if not qs:\n        return {}\n    out: dict[str, str | list[str]] = {}\n    for pair in qs.split('&'):\n        if '=' in pair:\n            k, v = pair.split('=', 1)\n        else:\n            k, v = pair, ''\n        out[unquote(k)] = unquote(v)\n    return out\n"
+    },
+    "test_files": {
+      "tests/test_query.py": "from src.query import parse_query\n\ndef test_repeated_keys_and_plus_spaces():\n    res = parse_query('?q=hello+world&tag=ml&tag=rl&empty=')\n    assert res == {'q': 'hello world', 'tag': ['ml', 'rl'], 'empty': ''}\n"
+    },
+    "gold_patch": {
+      "src/query.py": "from urllib.parse import unquote_plus\n\ndef parse_query(qs: str) -> dict[str, str | list[str]]:\n    qs = qs.lstrip('?')\n    if not qs:\n        return {}\n    out: dict[str, str | list[str]] = {}\n    for pair in qs.split('&'):\n        if not pair:\n            continue\n        if '=' in pair:\n            k, v = pair.split('=', 1)\n        else:\n            k, v = pair, ''\n        key = unquote_plus(k)\n        val = unquote_plus(v)\n        if key in out:\n            existing = out[key]\n            if isinstance(existing, list):\n                existing.append(val)\n            else:\n                out[key] = [existing, val]\n        else:\n            out[key] = val\n    return out\n"
+    }
+  }
+]

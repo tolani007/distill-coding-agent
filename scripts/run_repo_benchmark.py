@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""Sandboxed Multi-Turn Python Repository Bug-Fix Benchmark Runner.
+
+Evaluates coding agents across 25 multi-file Python repositories with failing pytest suites.
+Supports:
+- `--verify-suite`: CPU self-test confirming 0/25 pass initially and 25/25 pass with gold_patch.
+- Multi-turn agent loop (`run_agent_on_suite`) imported by notebooks/eval_stage2.ipynb.
+"""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Callable
+
+PI_SYSTEM_PROMPT = """You are eigentiki, an expert coding agent. You solve software tasks by reading files, running commands, editing code, and writing files.
+
+Available tools:
+- bash: Execute shell commands. Arguments: {"command": "<shell command>"}
+- read: Read file contents. Arguments: {"path": "<file path>"}
+- write: Create or overwrite a file. Arguments: {"path": "<file path>", "content": "<file content>"}
+- edit: Replace exact text in a file. Arguments: {"path": "<file path>", "oldText": "<exact text>", "newText": "<replacement>"}
+
+Before acting, reason step by step inside <think>...</think> tags. To call one or more tools, output a JSON list inside <tool_call>...</tool_call> tags. Wait for each <tool_response> before continuing."""
+
+
+def safe_resolve(root: Path, rel_path: str) -> Path:
+    candidate = (root / rel_path).resolve()
+    root_resolved = root.resolve()
+    if candidate != root_resolved and root_resolved not in candidate.parents:
+        raise ValueError(f"Path escapes workspace sandbox: {rel_path}")
+    return candidate
+
+
+def materialize_repo(task: dict, workdir: Path) -> None:
+    for rel, content in task["files"].items():
+        target = safe_resolve(workdir, rel)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    for rel, content in task["test_files"].items():
+        target = safe_resolve(workdir, rel)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+
+
+def run_authoritative_pytest(task: dict, workdir: Path, timeout: int = 5) -> tuple[bool, str]:
+    """Restore authoritative test files first (preventing test tampering), then run pytest."""
+    for rel, content in task["test_files"].items():
+        target = safe_resolve(workdir, rel)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+
+    env = {**os.environ, "PYTHONPATH": str(workdir), "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"],
+            cwd=str(workdir),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+        out = (proc.stdout + "\n" + proc.stderr).strip()
+        return proc.returncode == 0, out[-2000:]
+    except subprocess.TimeoutExpired:
+        return False, f"Error: pytest timed out after {timeout} seconds."
+
+
+def parse_tool_calls(reply: str) -> tuple[bool, list[dict]]:
+    """Extract tool calls from <tool_call>...</tool_call> tags. Returns (valid_json, calls)."""
+    blocks = re.findall(r"<tool_call>\s*(.*?)\s*</tool_call>", reply, flags=re.DOTALL)
+    if not blocks:
+        return True, []
+
+    calls: list[dict] = []
+    for raw in blocks:
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            return False, []
+        if isinstance(parsed, dict):
+            calls.append(parsed)
+        elif isinstance(parsed, list):
+            for item in parsed:
+                if not isinstance(item, dict):
+                    return False, []
+                calls.append(item)
+        else:
+            return False, []
+    return True, calls
+
+
+def execute_tool(call: dict, workdir: Path, cmd_timeout: int = 10) -> tuple[str, bool]:
+    """Execute one sandboxed tool call. Returns (output_text, had_error)."""
+    name = call.get("name", "")
+    args = call.get("arguments") or {}
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except json.JSONDecodeError:
+            return "Error: tool arguments string is not valid JSON.", True
+
+    try:
+        if name == "read":
+            target = safe_resolve(workdir, str(args.get("path", "")))
+            if not target.is_file():
+                return f"Error: file not found: {args.get('path')}", True
+            return target.read_text(encoding="utf-8")[:4000], False
+
+        if name == "write":
+            target = safe_resolve(workdir, str(args.get("path", "")))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(str(args.get("content", "")), encoding="utf-8")
+            return f"Wrote {args.get('path')} successfully.", False
+
+        if name == "edit":
+            target = safe_resolve(workdir, str(args.get("path", "")))
+            if not target.is_file():
+                return f"Error: file not found: {args.get('path')}", True
+            text = target.read_text(encoding="utf-8")
+            old_text = args.get("oldText", args.get("search", ""))
+            new_text = args.get("newText", args.get("replace", ""))
+            if not old_text or old_text not in text:
+                return f"Error: oldText not found in {args.get('path')}. Read the file first to get exact lines.", True
+            updated = text.replace(old_text, new_text, 1)
+            target.write_text(updated, encoding="utf-8")
+            return f"Edited {args.get('path')} successfully.", False
+
+        if name == "bash":
+            cmd = str(args.get("command", ""))
+            env = {**os.environ, "PYTHONPATH": str(workdir)}
+            proc = subprocess.run(
+                cmd,
+                shell=True,
+                cwd=str(workdir),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=cmd_timeout,
+            )
+            combined = (proc.stdout + ("\n" + proc.stderr if proc.stderr else "")).strip()
+            if not combined:
+                combined = f"(exit code {proc.returncode})"
+            return combined[:3500], proc.returncode != 0
+
+        return f"Error: unknown tool '{name}'. Use bash, read, write, or edit.", True
+    except subprocess.TimeoutExpired:
+        return f"Error: command timed out after {cmd_timeout}s.", True
+    except Exception as exc:
+        return f"Error: {exc}", True
+
+
+def run_agent_on_suite(
+    tasks: list[dict],
+    generate_fn: Callable[[list[dict]], str],
+    max_turns: int = 10,
+    verbose: bool = True,
+) -> dict:
+    """Run a multi-turn coding agent across all repository tasks and compute aggregate metrics."""
+    task_reports = []
+    resolved_count = 0
+    turns_on_resolved = []
+    total_tool_attempts = 0
+    valid_tool_attempts = 0
+    error_states_seen = 0
+    error_recoveries = 0
+
+    for idx, task in enumerate(tasks, 1):
+        with tempfile.TemporaryDirectory(prefix=f"repo_{task['task_id']}_") as tmp:
+            workdir = Path(tmp)
+            materialize_repo(task, workdir)
+
+            messages = [
+                {"role": "system", "content": PI_SYSTEM_PROMPT},
+                {"role": "user", "content": task["prompt"]},
+            ]
+
+            turns_used = 0
+            prev_had_error = False
+
+            for turn in range(1, max_turns + 1):
+                turns_used = turn
+                reply = generate_fn(messages)
+                messages.append({"role": "assistant", "content": reply})
+
+                has_tag = "<tool_call>" in reply
+                valid_json, calls = parse_tool_calls(reply)
+
+                if has_tag:
+                    total_tool_attempts += 1
+                    if valid_json and calls:
+                        valid_tool_attempts += 1
+
+                if prev_had_error:
+                    if valid_json and calls:
+                        error_recoveries += 1
+                    prev_had_error = False
+
+                if not has_tag:
+                    # Model finished and gave final answer
+                    break
+
+                if not valid_json or not calls:
+                    error_states_seen += 1
+                    prev_had_error = True
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "content": "Error: malformed <tool_call> JSON. Output a valid JSON list of tool objects.",
+                        }
+                    )
+                    continue
+
+                outputs = []
+                step_error = False
+                for call in calls:
+                    out_txt, had_err = execute_tool(call, workdir)
+                    outputs.append(out_txt)
+                    if had_err:
+                        step_error = True
+
+                if step_error:
+                    error_states_seen += 1
+                    prev_had_error = True
+
+                messages.append({"role": "tool", "content": "\n---\n".join(outputs)})
+
+            passed, pytest_out = run_authoritative_pytest(task, workdir)
+            if passed:
+                resolved_count += 1
+                turns_on_resolved.append(turns_used)
+
+            task_reports.append(
+                {
+                    "task_id": task["task_id"],
+                    "passed": passed,
+                    "turns_used": turns_used,
+                    "pytest_summary": pytest_out.splitlines()[-1] if pytest_out else "",
+                }
+            )
+            if verbose:
+                status = "PASS" if passed else "FAIL"
+                print(f"[{idx:02d}/{len(tasks):02d}] {task['task_id']}: {status} (turns={turns_used}) | Resolved so far: {resolved_count}/{idx}")
+
+    n = len(tasks)
+    return {
+        "repo_resolve_rate": resolved_count / n if n else 0.0,
+        "repo_resolved": resolved_count,
+        "repo_total": n,
+        "avg_turns_resolved": (sum(turns_on_resolved) / len(turns_on_resolved)) if turns_on_resolved else 0.0,
+        "tool_json_valid_rate": (valid_tool_attempts / total_tool_attempts) if total_tool_attempts else 0.0,
+        "error_recovery_rate": (error_recoveries / error_states_seen) if error_states_seen else 1.0,
+        "tasks": task_reports,
+    }
+
+
+def verify_suite(tasks_path: Path) -> None:
+    tasks = json.loads(tasks_path.read_text(encoding="utf-8"))
+    print(f"Verifying {len(tasks)} multi-file repository tasks in {tasks_path}...")
+    initial_passes = 0
+    patched_passes = 0
+
+    for t in tasks:
+        with tempfile.TemporaryDirectory(prefix=f"verify_{t['task_id']}_") as tmp:
+            workdir = Path(tmp)
+            materialize_repo(t, workdir)
+            ok_before, out_before = run_authoritative_pytest(t, workdir)
+            if ok_before:
+                print(f"ERROR: {t['task_id']} passed BEFORE applying fix!")
+                initial_passes += 1
+
+            for rel, fixed_content in t["gold_patch"].items():
+                target = safe_resolve(workdir, rel)
+                target.write_text(fixed_content, encoding="utf-8")
+
+            ok_after, out_after = run_authoritative_pytest(t, workdir)
+            if not ok_after:
+                print(f"ERROR: {t['task_id']} FAILED after applying gold_patch:\n{out_after}")
+            else:
+                patched_passes += 1
+
+    print(f"Initial buggy pass count : {initial_passes} / {len(tasks)} (expected 0)")
+    print(f"Gold-patched pass count  : {patched_passes} / {len(tasks)} (expected {len(tasks)})")
+    if initial_passes != 0 or patched_passes != len(tasks):
+        sys.exit(1)
+    print("SUCCESS: All 25 multi-file repository benchmark tasks verified cleanly.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Verify or inspect the Stage 2 Multi-Turn Repo Benchmark.")
+    parser.add_argument("--tasks", default="benchmarks/repo_tasks.json")
+    parser.add_argument("--verify-suite", action="store_true")
+    args = parser.parse_args()
+
+    if args.verify_suite:
+        verify_suite(Path(args.tasks))
+    else:
+        tasks = json.loads(Path(args.tasks).read_text(encoding="utf-8"))
+        print(f"Loaded {len(tasks)} repository benchmark tasks. Pass --verify-suite to run pytest checks.")
+
+
+if __name__ == "__main__":
+    main()
