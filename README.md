@@ -41,8 +41,10 @@ In **Stage 2**, I transfer long-horizon repository bug-fixing instincts and comp
 | `focustiki/eigentiki` (Stage 1 SFT) | Pending GPU eval | `65.24%` (`107 / 164`) | `100.0%` (`5 / 5`) |
 | `focustiki/eigentiki-v2` (Stage 2 GOLD) | Pending GPU eval | Pending GPU eval | Pending GPU eval |
 
-## Quick Start on Google Colab Pro
+## Quick Start on Google Colab (Works on 15 GiB T4, L4, A100, or G4)
 
-1. Open `notebooks/stage2_distillation.ipynb` in Google Colab Pro and select the **G4 GPU (`95 GB VRAM`)** runtime (or A100 80 GB).
-2. Add `HF_TOKEN` and `WANDB_API_KEY` to Colab Secrets and run all cells to execute the 3-run Off-Policy / Hybrid / On-Policy GOLD sweep and push the winning adapter to `focustiki/eigentiki-v2`.
-3. Open `notebooks/eval_stage2.ipynb` to run the 25-task Multi-Turn Repo Bug-Fix Benchmark and 164-problem HumanEval across Base, Stage 1, and Stage 2.
+1. Open `notebooks/stage2_distillation.ipynb` in Google Colab:
+   * **On a 15 GiB T4 or 22.5 GiB L4:** Automatically runs **Time-Multiplexed Two-Phase Distillation** (`focustiki/eigentiki` collects live on-policy states and frees VRAM, `unsloth/Qwen2.5-Coder-14B-Instruct-bnb-4bit` generates AST/JSON-verified off-policy and on-policy teacher targets and frees VRAM, then Unsloth QLoRA runs all 3 sweep configs under `10.2 GiB` peak VRAM).
+   * **On a 40/80 GiB A100 or 95 GiB G4:** Automatically runs live two-model `GOLDTrainer` (`cocoa-org/Mocha-Coder-32B` + `focustiki/eigentiki`).
+2. Add `HF_TOKEN` and `WANDB_API_KEY` to Colab Secrets and click **Run all** to execute the 3-run sweep and push the winning adapter to `focustiki/eigentiki-v2`.
+3. Open `notebooks/eval_stage2.ipynb` (also T4-safe in `~6.2 GiB VRAM`) to run the 25-task Multi-Turn Repo Bug-Fix Benchmark and 164-problem HumanEval across Base, Stage 1, and Stage 2.
