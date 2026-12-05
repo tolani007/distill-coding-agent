@@ -29,6 +29,11 @@ Before acting, reason step by step inside <think>...</think> tags. To call one o
 
 
 def safe_resolve(root: Path, rel_path: str) -> Path:
+    # Models trained on agent traces often write paths like /workspace/src/app.py; treat /workspace/ as the repo root
+    rel_path = str(rel_path).strip()
+    for prefix in ("/workspace/", "./"):
+        if rel_path.startswith(prefix):
+            rel_path = rel_path[len(prefix):]
     candidate = (root / rel_path).resolve()
     root_resolved = root.resolve()
     if candidate != root_resolved and root_resolved not in candidate.parents:
@@ -47,7 +52,7 @@ def materialize_repo(task: dict, workdir: Path) -> None:
         target.write_text(content, encoding="utf-8")
 
 
-def run_authoritative_pytest(task: dict, workdir: Path, timeout: int = 5) -> tuple[bool, str]:
+def run_authoritative_pytest(task: dict, workdir: Path, timeout: int = 30) -> tuple[bool, str]:
     """Restore authoritative test files first (preventing test tampering), then run pytest."""
     for rel, content in task["test_files"].items():
         target = safe_resolve(workdir, rel)
@@ -94,15 +99,50 @@ def parse_tool_calls(reply: str) -> tuple[bool, list[dict]]:
     return True, calls
 
 
-def execute_tool(call: dict, workdir: Path, cmd_timeout: int = 10) -> tuple[str, bool]:
-    """Execute one sandboxed tool call. Returns (output_text, had_error)."""
-    name = call.get("name", "")
-    args = call.get("arguments") or {}
+ARG_ALIASES = {
+    "cmd": "command",
+    "file_path": "path",
+    "filepath": "path",
+    "file": "path",
+    "filename": "path",
+    "old_text": "oldText",
+    "old_str": "oldText",
+    "search": "oldText",
+    "new_text": "newText",
+    "new_str": "newText",
+    "replace": "newText",
+}
+
+
+def unwrap_tool_call(call: dict) -> tuple[str, dict | None, str | None]:
+    """Accept both tool-call formats and return (name, arguments, error).
+
+    Flat format:   {"name": "bash", "arguments": {"command": "ls"}}
+    Nested format: {"id": "call_...", "type": "function",
+                    "function": {"name": "bash", "arguments": "{\\"command\\": \\"ls\\"}"}}
+    eigentiki learned the nested (OpenAI) format from its Stage 1 traces; base Gemma usually writes flat.
+    """
+    if isinstance(call.get("function"), dict):
+        call = call["function"]
+    name = str(call.get("name", "") or "")
+    args = call.get("arguments", call.get("parameters"))
+    if args is None:
+        args = {}
     if isinstance(args, str):
         try:
-            args = json.loads(args)
+            args = json.loads(args, strict=False) if args.strip() else {}
         except json.JSONDecodeError:
-            return "Error: tool arguments string is not valid JSON.", True
+            return name, None, "Error: tool arguments string is not valid JSON."
+    if not isinstance(args, dict):
+        return name, None, "Error: tool arguments must be a JSON object."
+    return name, {ARG_ALIASES.get(k, k): v for k, v in args.items()}, None
+
+
+def execute_tool(call: dict, workdir: Path, cmd_timeout: int = 10) -> tuple[str, bool]:
+    """Execute one sandboxed tool call. Returns (output_text, had_error)."""
+    name, args, err = unwrap_tool_call(call)
+    if err:
+        return err, True
 
     try:
         if name == "read":
@@ -122,12 +162,20 @@ def execute_tool(call: dict, workdir: Path, cmd_timeout: int = 10) -> tuple[str,
             if not target.is_file():
                 return f"Error: file not found: {args.get('path')}", True
             text = target.read_text(encoding="utf-8")
-            old_text = args.get("oldText", args.get("search", ""))
-            new_text = args.get("newText", args.get("replace", ""))
-            if not old_text or old_text not in text:
-                return f"Error: oldText not found in {args.get('path')}. Read the file first to get exact lines.", True
-            updated = text.replace(old_text, new_text, 1)
-            target.write_text(updated, encoding="utf-8")
+            # Accept both {"oldText", "newText"} and the Stage 1 trace style {"edits": [{"oldText", "newText"}, ...]}
+            if isinstance(args.get("edits"), list):
+                edit_list = args["edits"]
+            else:
+                edit_list = [{"oldText": args.get("oldText", ""), "newText": args.get("newText", "")}]
+            for e in edit_list:
+                if not isinstance(e, dict):
+                    return "Error: each entry in edits must be an object with oldText and newText.", True
+                old_text = e.get("oldText", e.get("old_str", ""))
+                new_text = e.get("newText", e.get("new_str", ""))
+                if not old_text or old_text not in text:
+                    return f"Error: oldText not found in {args.get('path')}. Read the file first to get exact lines.", True
+                text = text.replace(old_text, new_text, 1)
+            target.write_text(text, encoding="utf-8")
             return f"Edited {args.get('path')} successfully.", False
 
         if name == "bash":
@@ -176,7 +224,7 @@ def run_agent_on_suite(
 
             messages = [
                 {"role": "system", "content": PI_SYSTEM_PROMPT},
-                {"role": "user", "content": task["prompt"]},
+                {"role": "user", "content": task["prompt"] + "\n\nThe repository is in your current working directory. Use relative paths such as src/app.py."},
             ]
 
             turns_used = 0

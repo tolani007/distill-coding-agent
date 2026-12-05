@@ -51,3 +51,38 @@ def test_normalize_message_list_wraps_tool_turns():
     assert "<tool_call>" in clean[2]["content"]
     assert clean[3]["role"] == "user"
     assert clean[3]["content"].startswith("<tool_response>")
+
+
+def test_execute_tool_accepts_nested_openai_format():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "src").mkdir()
+        (root / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+        nested_read = {
+            "id": "call_abc",
+            "type": "function",
+            "function": {"name": "read", "arguments": json.dumps({"path": "src/app.py"})},
+        }
+        out, err = execute_tool(nested_read, root)
+        assert err is False and "x = 1" in out
+
+        nested_edit = {
+            "id": "call_def",
+            "type": "function",
+            "function": {
+                "name": "edit",
+                "arguments": json.dumps({"path": "/workspace/src/app.py", "edits": [{"oldText": "x = 1", "newText": "x = 2"}]}),
+            },
+        }
+        out, err = execute_tool(nested_edit, root)
+        assert err is False, out
+        assert (root / "src" / "app.py").read_text(encoding="utf-8") == "x = 2\n"
+
+
+def test_execute_tool_still_accepts_flat_format_and_aliases():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "a.py").write_text("y = 1\n", encoding="utf-8")
+        out, err = execute_tool({"name": "edit", "arguments": {"file_path": "a.py", "old_str": "y = 1", "new_str": "y = 3"}}, root)
+        assert err is False, out
+        assert (root / "a.py").read_text(encoding="utf-8") == "y = 3\n"
