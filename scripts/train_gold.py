@@ -52,8 +52,8 @@ def load_student_and_tokenizer(cfg: dict, student_4bit: bool):
     tokenizer.padding_side = "left"
 
     model_kwargs = {
-        "torch_dtype": torch.bfloat16,
-        "device_map": "auto",
+        "dtype": torch.bfloat16,
+        "device_map": {"": 0},
         "attn_implementation": "eager",
     }
     if student_4bit:
@@ -65,14 +65,16 @@ def load_student_and_tokenizer(cfg: dict, student_4bit: bool):
         )
 
     base_model = AutoModelForCausalLM.from_pretrained(base_repo, **model_kwargs)
+    base_model.enable_input_require_grads()
     student = PeftModel.from_pretrained(base_model, stage1_repo, is_trainable=True)
+    student.enable_input_require_grads()
     return student, tokenizer, None
 
 
 def build_teacher_kwargs(cfg: dict) -> dict:
     kwargs = {
-        "torch_dtype": torch.bfloat16,
-        "device_map": "auto",
+        "dtype": torch.bfloat16,
+        "device_map": {"": 0},
     }
     if cfg["teacher"].get("load_in_4bit", True):
         kwargs["quantization_config"] = BitsAndBytesConfig(
