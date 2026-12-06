@@ -1,3 +1,4 @@
+import ast
 import json
 import tempfile
 from pathlib import Path
@@ -5,7 +6,16 @@ from pathlib import Path
 import pytest
 
 from scripts.build_distill_dataset import extract_8grams, is_contaminated, normalize_message_list
-from scripts.run_repo_benchmark import execute_tool, parse_tool_calls, safe_resolve
+from scripts.build_practice_repos import check_zero_leakage
+from scripts.run_repo_benchmark import (
+    compact_messages_for_window,
+    execute_tool,
+    parse_tool_calls,
+    run_agent_on_suite,
+    safe_resolve,
+)
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_parse_tool_calls_list_and_dict():
@@ -86,3 +96,58 @@ def test_execute_tool_still_accepts_flat_format_and_aliases():
         out, err = execute_tool({"name": "edit", "arguments": {"file_path": "a.py", "old_str": "y = 1", "new_str": "y = 3"}}, root)
         assert err is False, out
         assert (root / "a.py").read_text(encoding="utf-8") == "y = 3\n"
+
+
+def test_practice_and_dev_repos_zero_leakage():
+    eval_tasks = json.loads((REPO_ROOT / "benchmarks" / "repo_tasks.json").read_text(encoding="utf-8"))
+    prac_tasks = json.loads((REPO_ROOT / "benchmarks" / "practice_repo_tasks.json").read_text(encoding="utf-8"))
+    dev_tasks = json.loads((REPO_ROOT / "benchmarks" / "dev_repo_tasks.json").read_text(encoding="utf-8"))
+    assert len(eval_tasks) == 25
+    assert len(prac_tasks) == 120
+    assert len(dev_tasks) == 10
+    all_ids = [t["task_id"] for t in eval_tasks + prac_tasks + dev_tasks]
+    assert len(all_ids) == len(set(all_ids))
+    check_zero_leakage(prac_tasks + dev_tasks, eval_tasks)
+
+
+def test_compact_messages_preserves_task_header():
+    msgs = [
+        {"role": "system", "content": "SYS_PROMPT"},
+        {"role": "user", "content": "ORIGINAL_TASK"},
+    ]
+    for i in range(10):
+        msgs.append({"role": "assistant", "content": f"step {i}"})
+        msgs.append({"role": "tool", "content": ("X" * 900) + f" tail_{i}"})
+    compacted = compact_messages_for_window(msgs, max_chars=4500)
+    assert compacted[0]["content"] == "SYS_PROMPT"
+    assert compacted[1]["content"] == "ORIGINAL_TASK"
+    assert sum(len(m["content"]) for m in compacted) <= 4500
+
+
+def test_verify_reminder_blocks_unverified_stop_then_passes():
+    dev_tasks = json.loads((REPO_ROOT / "benchmarks" / "dev_repo_tasks.json").read_text(encoding="utf-8"))
+    sample = dev_tasks[0]
+    patch_path, patch_content = next(iter(sample["gold_patch"].items()))
+    replies = iter([
+        f"<think>Apply fix.</think>\n<tool_call>\n[{json.dumps({'name': 'write', 'arguments': {'path': patch_path, 'content': patch_content}})}]\n</tool_call>",
+        "<think>Done without testing.</think>\nAll fixed.",
+        '<think>Run pytest now.</think>\n<tool_call>\n[{"name": "bash", "arguments": {"command": "pytest -q"}}]\n</tool_call>',
+        "<think>Tests passed.</think>\nVerified green.",
+    ])
+    res = run_agent_on_suite([sample], generate_fn=lambda _m: next(replies), max_turns=6, verbose=False)
+    assert res["repo_resolved"] == 1
+    assert res["tasks"][0]["turns_used"] == 4
+
+
+def test_all_three_notebooks_valid_json_and_python_ast():
+    for nb_name in ("eval_stage2.ipynb", "stage2_distillation.ipynb", "stage3_grpo_rl.ipynb"):
+        nb_path = REPO_ROOT / "notebooks" / nb_name
+        assert nb_path.exists(), f"Missing {nb_name}"
+        raw = nb_path.read_text(encoding="utf-8")
+        assert "\u2014" not in raw and "\u2013" not in raw
+        nb = json.loads(raw)
+        code_cells = [c for c in nb["cells"] if c["cell_type"] == "code"]
+        assert len(code_cells) >= 4
+        for cell in code_cells:
+            src = "".join(ln for ln in cell["source"] if not ln.lstrip().startswith("!"))
+            ast.parse(src)

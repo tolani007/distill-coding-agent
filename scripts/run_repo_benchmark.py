@@ -258,10 +258,34 @@ def execute_tool(call: dict, workdir: Path, cmd_timeout: int = 10) -> tuple[str,
         return f"Error: {exc}", True
 
 
+def compact_messages_for_window(messages: list[dict], max_chars: int = 18000) -> list[dict]:
+    """Pin [system, task_prompt] at the top and compact older middle tool outputs before dropping turns."""
+    total = sum(len(m.get("content", "")) for m in messages)
+    if total <= max_chars or len(messages) <= 4:
+        return messages
+
+    head = [dict(messages[0]), dict(messages[1])]
+    middle = [dict(m) for m in messages[2:-6]] if len(messages) > 8 else []
+    recent = [dict(m) for m in messages[-6:]] if len(messages) > 8 else [dict(m) for m in messages[2:]]
+
+    for m in middle:
+        txt = m.get("content", "")
+        if m.get("role") in ("tool", "user") and len(txt) > 360:
+            m["content"] = txt[:200] + "\n...[compacted earlier output]...\n" + txt[-120:]
+
+    combined = head + middle + recent
+    while len(middle) > 0 and sum(len(m.get("content", "")) for m in head + middle + recent) > max_chars:
+        middle.pop(0)
+    combined = head + middle + recent
+    while len(recent) > 2 and sum(len(m.get("content", "")) for m in head + recent) > max_chars:
+        recent.pop(0)
+    return head + middle + recent
+
+
 def run_agent_on_suite(
     tasks: list[dict],
     generate_fn: Callable[[list[dict]], str],
-    max_turns: int = 10,
+    max_turns: int = 15,
     verbose: bool = True,
 ) -> dict:
     """Run a multi-turn coding agent across all repository tasks and compute aggregate metrics."""
@@ -292,6 +316,9 @@ def run_agent_on_suite(
 
             turns_used = 0
             prev_had_error = False
+            dirty_since_pytest = False
+            ran_pytest_once = False
+            sent_verify_reminder = False
 
             for turn in range(1, max_turns + 1):
                 turns_used = turn
@@ -312,6 +339,17 @@ def run_agent_on_suite(
                     prev_had_error = False
 
                 if not has_tag:
+                    if not sent_verify_reminder and turn < max_turns and (dirty_since_pytest or not ran_pytest_once):
+                        sent_verify_reminder = True
+                        reminder = (
+                            "Note: you modified files without running pytest afterward. Run pytest via bash to verify your fix before finishing."
+                            if dirty_since_pytest
+                            else "Note: run pytest via bash and apply an edit if any test fails before finishing."
+                        )
+                        if verbose:
+                            print(f"    turn {turn}: [VERIFY_REMINDER]")
+                        messages.append({"role": "tool", "content": reminder})
+                        continue
                     # Model finished and gave final answer
                     break
 
@@ -340,6 +378,14 @@ def run_agent_on_suite(
                     outputs.append(out_txt)
                     if had_err:
                         step_error = True
+                    else:
+                        if cname in ("edit", "write"):
+                            dirty_since_pytest = True
+                        elif cname == "bash" and "pytest" in str((cargs or {}).get("command", "")):
+                            ran_pytest_once = True
+                            dirty_since_pytest = False
+                    if cname == "bash" and "pytest" in str((cargs or {}).get("command", "")):
+                        ran_pytest_once = True
 
                 if verbose:
                     print(f"    turn {turn}: {', '.join(call_summaries)} -> {'ERR' if step_error else 'OK'}")
@@ -408,7 +454,7 @@ def verify_suite(tasks_path: Path) -> None:
     print(f"Gold-patched pass count  : {patched_passes} / {len(tasks)} (expected {len(tasks)})")
     if initial_passes != 0 or patched_passes != len(tasks):
         sys.exit(1)
-    print("SUCCESS: All 25 multi-file repository benchmark tasks verified cleanly.")
+    print(f"SUCCESS: All {len(tasks)} multi-file repository benchmark tasks verified cleanly.")
 
 
 def main():

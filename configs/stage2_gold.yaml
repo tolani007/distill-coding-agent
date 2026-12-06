@@ -3,6 +3,7 @@ student:
   stage1_adapter: "focustiki/eigentiki"
   load_in_4bit: false
   output_hub_id: "focustiki/eigentiki-v2"
+  stage3_output_hub_id: "focustiki/eigentiki-v3"
 
 teacher:
   model_name: "cocoa-org/Mocha-Coder-32B"
@@ -30,8 +31,8 @@ distillation:
   uld_distillation_weight: 1.0
   uld_student_temperature: 1.0
   uld_teacher_temperature: 1.0
-  max_length: 4096
-  max_completion_length: 512
+  max_length: 6144
+  max_completion_length: 1536
   packing: false
 
 sweep:
@@ -69,8 +70,9 @@ data:
   seed: 42
 
 tracking:
-  tool: "wandb"
-  project: "eigentiki-distill"
+  tool: "trackio"
+  project: "eigentiki-coding-agent"
+  space_id: "focustiki/eigentiki-trackio"
 
 output:
   checkpoint_dir: "./outputs"

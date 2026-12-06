@@ -1,0 +1,154 @@
+[
+  {
+    "task_id": "dev_01_09_potential_v_shift",
+    "prompt": "Tests are failing in lib/converter.py for to_ground_v_9. Inspect the files, fix the conversion and minimum bound bug, and verify pytest passes.",
+    "files": {
+      "lib/__init__.py": "",
+      "lib/constants.py": "OFFSET = 5.5\nMIN_ALLOWED = -5.5\n",
+      "lib/converter.py": "from lib.constants import OFFSET, MIN_ALLOWED\n\ndef to_ground_v_9(reading: float, precision: int = 2) -> float:\n    if reading < MIN_ALLOWED:\n        raise ValueError('below physical floor')\n    shifted = reading - OFFSET\n    return round(shifted, precision)\n"
+    },
+    "test_files": {
+      "tests/test_converter.py": "import pytest\nfrom lib.converter import to_ground_v_9\n\ndef test_shift_and_floor_check():\n    assert to_ground_v_9(5.5, 2) == 0.0\n    assert to_ground_v_9(30.626, 2) == 25.13\n    with pytest.raises(ValueError):\n        to_ground_v_9(-0.01, 2)\n"
+    },
+    "gold_patch": {
+      "lib/converter.py": "from lib.constants import OFFSET, MIN_ALLOWED\n\ndef to_ground_v_9(reading: float, precision: int = 2) -> float:\n    shifted = reading - OFFSET\n    if shifted < MIN_ALLOWED:\n        raise ValueError('below physical floor')\n    return round(shifted, precision)\n"
+    }
+  },
+  {
+    "task_id": "dev_02_09_fuel_tank_transfer",
+    "prompt": "Self-transfers and zero-amount transfers in src/fuel_tank.py corrupt balances. Run pytest, inspect src/, and fix Ledger9.",
+    "files": {
+      "src/__init__.py": "",
+      "src/errors.py": "class InvalidTransferError(Exception):\n    pass\n",
+      "src/fuel_tank.py": "from src.errors import InvalidTransferError\n\nclass Ledger9:\n    def __init__(self, balances: dict[str, int]):\n        self.balances = dict(balances)\n\n    def move_funds(self, sender: str, receiver: str, amount: int) -> None:\n        if amount < 0:\n            raise InvalidTransferError('negative')\n        src_bal = self.balances.get(sender, 0)\n        dst_bal = self.balances.get(receiver, 0)\n        if src_bal < amount:\n            raise InvalidTransferError('insufficient')\n        self.balances[sender] = src_bal - amount\n        self.balances[receiver] = dst_bal + amount\n"
+    },
+    "test_files": {
+      "tests/test_fuel_tank.py": "import pytest\nfrom src.errors import InvalidTransferError\nfrom src.fuel_tank import Ledger9\n\ndef test_self_transfer_and_positive_amount():\n    book = Ledger9({'u1': 100, 'u2': 40})\n    book.move_funds('u1', 'u1', 25)\n    assert book.balances['u1'] == 100\n    book.move_funds('u1', 'u2', 30)\n    assert book.balances == {'u1': 70, 'u2': 70}\n    with pytest.raises(InvalidTransferError):\n        book.move_funds('u1', 'u2', 0)\n"
+    },
+    "gold_patch": {
+      "src/fuel_tank.py": "from src.errors import InvalidTransferError\n\nclass Ledger9:\n    def __init__(self, balances: dict[str, int]):\n        self.balances = dict(balances)\n\n    def move_funds(self, sender: str, receiver: str, amount: int) -> None:\n        if amount <= 0:\n            raise InvalidTransferError('must be positive')\n        if self.balances.get(sender, 0) < amount:\n            raise InvalidTransferError('insufficient')\n        if sender == receiver:\n            return\n        self.balances[sender] = self.balances.get(sender, 0) - amount\n        self.balances[receiver] = self.balances.get(receiver, 0) + amount\n"
+    }
+  },
+  {
+    "task_id": "dev_03_09_masses_histogram",
+    "prompt": "Values equal to the upper boundary in pkg/histogram_masses.py are dropped instead of landing in the final bin. Fix tally_masses_bins so pytest passes.",
+    "files": {
+      "pkg/__init__.py": "",
+      "pkg/edges.py": "def make_edges(low: float, high: float, bins: int) -> list[float]:\n    step = (high - low) / bins\n    return [low + i * step for i in range(bins + 1)]\n",
+      "pkg/histogram_masses.py": "from pkg.edges import make_edges\n\ndef tally_masses_bins(samples: list[float], low: float = 0.0, high: float = 190.0, bins: int = 4) -> list[int]:\n    edges = make_edges(low, high, bins)\n    counts = [0] * bins\n    for val in samples:\n        for b in range(bins):\n            if edges[b] <= val < edges[b + 1]:\n                counts[b] += 1\n                break\n    return counts\n"
+    },
+    "test_files": {
+      "tests/test_histogram_masses.py": "from pkg.histogram_masses import tally_masses_bins\n\ndef test_upper_edge_included_in_last_bin():\n    res = tally_masses_bins([0.0, 95.0, 190.0, -5.0, 195.0], low=0.0, high=190.0, bins=4)\n    assert res == [1, 0, 1, 1]\n"
+    },
+    "gold_patch": {
+      "pkg/histogram_masses.py": "from pkg.edges import make_edges\n\ndef tally_masses_bins(samples: list[float], low: float = 0.0, high: float = 190.0, bins: int = 4) -> list[int]:\n    edges = make_edges(low, high, bins)\n    counts = [0] * bins\n    for val in samples:\n        if val == high:\n            counts[-1] += 1\n            continue\n        for b in range(bins):\n            if edges[b] <= val < edges[b + 1]:\n                counts[b] += 1\n                break\n    return counts\n"
+    }
+  },
+  {
+    "task_id": "dev_04_09_badge_slug",
+    "prompt": "Handle generation in core/badge_handle.py leaves repeated '_' characters and trailing separators. Inspect tests and fix format_badge_handle.",
+    "files": {
+      "core/__init__.py": "",
+      "core/chars.py": "def clean_lower(text: str) -> str:\n    return text.strip().lower()\n",
+      "core/badge_handle.py": "import re\nfrom core.chars import clean_lower\n\ndef format_badge_handle(title: str) -> str:\n    lowered = clean_lower(title)\n    return re.sub(r'[^a-z0-9]', '_', lowered)\n"
+    },
+    "test_files": {
+      "tests/test_badge_handle.py": "from core.badge_handle import format_badge_handle\n\ndef test_collapses_runs_and_trims_edges():\n    assert format_badge_handle('  Hello,   World!! 2026 ') == 'hello_world_2026'\n    assert format_badge_handle('***Only---Symbols***') == 'only_symbols'\n"
+    },
+    "gold_patch": {
+      "core/badge_handle.py": "import re\nfrom core.chars import clean_lower\n\ndef format_badge_handle(title: str) -> str:\n    lowered = clean_lower(title)\n    collapsed = re.sub(r'[^a-z0-9]+', '_', lowered)\n    return collapsed.strip('_')\n"
+    }
+  },
+  {
+    "task_id": "dev_05_09_bitrun_rle",
+    "prompt": "Multi-digit repeat counts like 12X fail in app/bitrun_rle.py because digits are parsed one character at a time. Fix unpack_bitrun_runs so pytest passes.",
+    "files": {
+      "app/__init__.py": "",
+      "app/repeat.py": "def expand_pair(count: int, sym: str) -> str:\n    return sym * count\n",
+      "app/bitrun_rle.py": "from app.repeat import expand_pair\n\ndef unpack_bitrun_runs(encoded: str) -> str:\n    if not encoded:\n        return ''\n    out = []\n    for i in range(0, len(encoded), 2):\n        cnt = int(encoded[i])\n        sym = encoded[i + 1]\n        out.append(expand_pair(cnt, sym))\n    return ''.join(out)\n"
+    },
+    "test_files": {
+      "tests/test_bitrun_rle.py": "from app.bitrun_rle import unpack_bitrun_runs\n\ndef test_multidigit_counts_decoded():\n    assert unpack_bitrun_runs('12A3B10C') == ('A' * 12) + 'BBB' + ('C' * 10)\n    assert unpack_bitrun_runs('') == ''\n"
+    },
+    "gold_patch": {
+      "app/bitrun_rle.py": "import re\nfrom app.repeat import expand_pair\n\ndef unpack_bitrun_runs(encoded: str) -> str:\n    if not encoded:\n        return ''\n    out = []\n    for cnt_s, sym in re.findall(r'(\\d+)([^0-9])', encoded):\n        out.append(expand_pair(int(cnt_s), sym))\n    return ''.join(out)\n"
+    }
+  },
+  {
+    "task_id": "dev_06_09_hall_booking",
+    "prompt": "Back-to-back bookings like (9, 11) and (11, 13) are wrongly rejected as overlapping in lib/hall_book.py, and zero-length slots are allowed. Fix HallPlanner.",
+    "files": {
+      "lib/__init__.py": "",
+      "lib/interval.py": "def valid_bounds(start: int, end: int) -> bool:\n    return end >= start\n",
+      "lib/hall_book.py": "from lib.interval import valid_bounds\n\nclass HallPlanner:\n    def __init__(self):\n        self.slots: list[tuple[int, int]] = []\n\n    def reserve(self, start: int, end: int) -> bool:\n        if not valid_bounds(start, end):\n            raise ValueError('bad slot')\n        for s, e in self.slots:\n            if start <= e and end >= s:\n                return False\n        self.slots.append((start, end))\n        return True\n"
+    },
+    "test_files": {
+      "tests/test_hall_book.py": "import pytest\nfrom lib.hall_book import HallPlanner\n\ndef test_touching_intervals_allowed_and_zero_duration_rejected():\n    p = HallPlanner()\n    assert p.reserve(9, 11) is True\n    assert p.reserve(11, 13) is True\n    assert p.reserve(10, 12) is False\n    with pytest.raises(ValueError):\n        p.reserve(5, 5)\n"
+    },
+    "gold_patch": {
+      "lib/interval.py": "def valid_bounds(start: int, end: int) -> bool:\n    return end > start\n",
+      "lib/hall_book.py": "from lib.interval import valid_bounds\n\nclass HallPlanner:\n    def __init__(self):\n        self.slots: list[tuple[int, int]] = []\n\n    def reserve(self, start: int, end: int) -> bool:\n        if not valid_bounds(start, end):\n            raise ValueError('bad slot')\n        for s, e in self.slots:\n            if start < e and end > s:\n                return False\n        self.slots.append((start, end))\n        return True\n"
+    }
+  },
+  {
+    "task_id": "dev_07_09_psi_smoother",
+    "prompt": "During warmup before 4 readings arrive, PSISmoother in src/psi_filter.py divides by full window size instead of actual sample count. Fix it so pytest passes.",
+    "files": {
+      "src/__init__.py": "",
+      "src/buffer.py": "from collections import deque\n\ndef make_ring(maxlen: int) -> deque:\n    if maxlen <= 0:\n        raise ValueError('window must be positive')\n    return deque(maxlen=maxlen)\n",
+      "src/psi_filter.py": "from src.buffer import make_ring\n\nclass PSISmoother:\n    def __init__(self, window: int = 4):\n        self.window = window\n        self.buf = make_ring(window)\n\n    def ingest_sample(self, val: float) -> float:\n        self.buf.append(val)\n        return sum(self.buf) / self.window\n"
+    },
+    "test_files": {
+      "tests/test_psi_filter.py": "from src.psi_filter import PSISmoother\n\ndef test_warmup_and_full_window_average():\n    sm = PSISmoother(window=4)\n    assert sm.ingest_sample(10.0) == 10.0\n    assert sm.ingest_sample(20.0) == 15.0\n    sm.ingest_sample(30.0)\n    sm.ingest_sample(40.0)\n    assert sm.ingest_sample(50.0) == 35.0\n"
+    },
+    "gold_patch": {
+      "src/psi_filter.py": "from src.buffer import make_ring\n\nclass PSISmoother:\n    def __init__(self, window: int = 4):\n        self.window = window\n        self.buf = make_ring(window)\n\n    def ingest_sample(self, val: float) -> float:\n        self.buf.append(val)\n        return sum(self.buf) / len(self.buf)\n"
+    }
+  },
+  {
+    "task_id": "dev_08_09_feature_jaccard",
+    "prompt": "Computing tag similarity in pkg/feature_sim.py crashes on two empty lists and treats uppercase/lowercase tags as distinct. Fix feature_jaccard so pytest passes.",
+    "files": {
+      "pkg/__init__.py": "",
+      "pkg/clean_tags.py": "def to_tag_set(items: list[str]) -> set[str]:\n    return {x.strip() for x in items if x.strip()}\n",
+      "pkg/feature_sim.py": "from pkg.clean_tags import to_tag_set\n\ndef feature_jaccard(left: list[str], right: list[str]) -> float:\n    a = to_tag_set(left)\n    b = to_tag_set(right)\n    return len(a & b) / len(a | b)\n"
+    },
+    "test_files": {
+      "tests/test_feature_sim.py": "from pkg.feature_sim import feature_jaccard\n\ndef test_empty_sets_and_case_folding():\n    assert feature_jaccard([], []) == 1.0\n    assert feature_jaccard(['Python', 'SQL'], ['python', 'rust']) == 1 / 3\n"
+    },
+    "gold_patch": {
+      "pkg/clean_tags.py": "def to_tag_set(items: list[str]) -> set[str]:\n    return {x.strip().lower() for x in items if x.strip()}\n",
+      "pkg/feature_sim.py": "from pkg.clean_tags import to_tag_set\n\ndef feature_jaccard(left: list[str], right: list[str]) -> float:\n    a = to_tag_set(left)\n    b = to_tag_set(right)\n    union = a | b\n    if not union:\n        return 1.0\n    return len(a & b) / len(union)\n"
+    }
+  },
+  {
+    "task_id": "dev_09_09_clause_balance",
+    "prompt": "check_clause_delims in core/clause.py returns True when unclosed opening brackets remain at the end of input and ignores brackets inside single quotes wrong. Inspect tests and fix core/clause.py.",
+    "files": {
+      "core/__init__.py": "",
+      "core/pairs.py": "PAIRS = {')': '(', ']': '[', '}': '{'}\nOPENERS = set(PAIRS.values())\n",
+      "core/clause.py": "from core.pairs import PAIRS, OPENERS\n\ndef check_clause_delims(expr: str) -> bool:\n    stack = []\n    for ch in expr:\n        if ch in OPENERS:\n            stack.append(ch)\n        elif ch in PAIRS:\n            if not stack or stack.pop() != PAIRS[ch]:\n                return False\n    return True\n"
+    },
+    "test_files": {
+      "tests/test_clause.py": "from core.clause import check_clause_delims\n\ndef test_unclosed_and_quoted_literals():\n    assert check_clause_delims('([{}])') is True\n    assert check_clause_delims('([{}]') is False\n    assert check_clause_delims(\"call(']')\") is True\n"
+    },
+    "gold_patch": {
+      "core/clause.py": "from core.pairs import PAIRS, OPENERS\n\ndef check_clause_delims(expr: str) -> bool:\n    stack = []\n    in_single = False\n    for ch in expr:\n        if ch == \"'\":\n            in_single = not in_single\n            continue\n        if in_single:\n            continue\n        if ch in OPENERS:\n            stack.append(ch)\n        elif ch in PAIRS:\n            if not stack or stack.pop() != PAIRS[ch]:\n                return False\n    return len(stack) == 0 and not in_single\n"
+    }
+  },
+  {
+    "task_id": "dev_10_09_health_weighted",
+    "prompt": "Excused None entries in app/health_calc.py still contribute their weight to the denominator, pulling down compute_health_index. Fix app/health_calc.py so pytest passes.",
+    "files": {
+      "app/__init__.py": "",
+      "app/spec.py": "def check_weights(weights: dict[str, float]) -> None:\n    if any(w <= 0 for w in weights.values()):\n        raise ValueError('weights must be positive')\n",
+      "app/health_calc.py": "from app.spec import check_weights\n\ndef compute_health_index(scores: dict[str, float | None], weights: dict[str, float]) -> float | None:\n    check_weights(weights)\n    total_weight = sum(weights.values())\n    earned = 0.0\n    for key, w in weights.items():\n        val = scores.get(key)\n        if val is not None:\n            earned += val * w\n    return round(earned / total_weight, 2)\n"
+    },
+    "test_files": {
+      "tests/test_health_calc.py": "from app.health_calc import compute_health_index\n\ndef test_skips_none_weights_and_handles_all_none():\n    w = {'hw': 0.2, 'mid': 0.3, 'fin': 0.5}\n    assert compute_health_index({'hw': 100.0, 'mid': None, 'fin': 80.0}, w) == round((20.0 + 40.0) / 0.7, 2)\n    assert compute_health_index({'hw': None, 'mid': None, 'fin': None}, w) is None\n"
+    },
+    "gold_patch": {
+      "app/health_calc.py": "from app.spec import check_weights\n\ndef compute_health_index(scores: dict[str, float | None], weights: dict[str, float]) -> float | None:\n    check_weights(weights)\n    active_weight = 0.0\n    earned = 0.0\n    for key, w in weights.items():\n        val = scores.get(key)\n        if val is not None:\n            earned += val * w\n            active_weight += w\n    if active_weight == 0.0:\n        return None\n    return round(earned / active_weight, 2)\n"
+    }
+  }
+]

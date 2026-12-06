@@ -33,18 +33,21 @@ In **Stage 2**, I transfer long-horizon repository bug-fixing instincts and comp
 * `notebooks/stage2_distillation.ipynb`: One-click Google Colab Pro G4 (95 GB VRAM) 3-run distillation sweep and Hub upload.
 * `notebooks/eval_stage2.ipynb`: 3-way Dual Benchmark comparing Base Gemma 2, Stage 1 `eigentiki`, and Stage 2 `eigentiki-v2`.
 
-## Stage 2 Benchmark Results
+## Stage 2 Round 1 Verified Benchmark Results (`512` Token Baseline)
 
-| Model | Multi-Turn Repo Bug-Fix (`25` Repos, `pytest`) | HumanEval `pass@1` (`164` Problems) | Tool Format JSON Rate |
-|---|---|---|---|
-| `unsloth/gemma-2-9b-it-bnb-4bit` (Base) | Pending GPU eval | `65.24%` (`107 / 164`) | `100.0%` (`5 / 5`) |
-| `focustiki/eigentiki` (Stage 1 SFT) | Pending GPU eval | `65.24%` (`107 / 164`) | `100.0%` (`5 / 5`) |
-| `focustiki/eigentiki-v2` (Stage 2 GOLD) | Pending GPU eval | Pending GPU eval | Pending GPU eval |
+| Model | Multi Turn Repo Bug Repair (`25` Repos, `pytest`) | Tool JSON Valid Rate | Error Recovery Rate | HumanEval `pass@1` (`164` Problems) |
+|---|---|---|---|---|
+| `focustiki/eigentiki-v2` (Stage 2 Round 1) | **`4.0%`** (`1 / 25`) | **`93.45%`** | **`72.00%`** | **`67.07%`** (`110 / 164`) |
+| `focustiki/eigentiki` (Stage 1 SFT) | `0.0%` (`0 / 25`) | `73.14%` | `49.54%` | `65.24%` (`107 / 164`) |
+| `unsloth/gemma-2-9b-it-bnb-4bit` (Base) | `0.0%` (`0 / 25`) | `100.0%` | `78.63%` | `65.24%` (`107 / 164`) |
 
-## Quick Start on Google Colab (Works on 15 GiB T4, L4, A100, or G4)
+## Upgraded Stage 2.5 and Stage 3 GRPO Notebooks (`15` GiB T4 Ready)
 
-1. Open `notebooks/stage2_distillation.ipynb` in Google Colab:
-   * **On a 15 GiB T4 or 22.5 GiB L4:** Automatically runs **Time-Multiplexed Two-Phase Distillation** (`focustiki/eigentiki` collects live on-policy states and frees VRAM, `unsloth/Qwen2.5-Coder-14B-Instruct-bnb-4bit` generates AST/JSON-verified off-policy and on-policy teacher targets and frees VRAM, then Unsloth QLoRA runs all 3 sweep configs under `10.2 GiB` peak VRAM).
-   * **On a 40/80 GiB A100 or 95 GiB G4:** Automatically runs live two-model `GOLDTrainer` (`cocoa-org/Mocha-Coder-32B` + `focustiki/eigentiki`).
-2. Add `HF_TOKEN` and `WANDB_API_KEY` to Colab Secrets and click **Run all** to execute the 3-run sweep and push the winning adapter to `focustiki/eigentiki-v2`.
-3. Open `notebooks/eval_stage2.ipynb` (also T4-safe in `~6.2 GiB VRAM`) to run the 25-task Multi-Turn Repo Bug-Fix Benchmark and 164-problem HumanEval across Base, Stage 1, and Stage 2.
+1. **`notebooks/stage2_distillation.ipynb` (Stage 2.5 Execution Verified Distillation):**
+   * Archives Round 1 weights under `sweep_checkpoints/round1_winner/`.
+   * Runs `Qwen2.5-Coder-14B-Instruct` inside `120` leak free practice bug sandboxes (`benchmarks/practice_repo_tasks.json`) and keeps **only** trajectories where `pytest` passes (`0 failed`), paired with `200+` on policy student mistake recoveries.
+   * Trains at `max_seq_len=6144` and `max_completion_length=1536`, logs diagnostics with `Trackio` (`focustiki/eigentiki-trackio`), and picks the winner on `10` held out dev bug repos (`benchmarks/dev_repo_tasks.json`).
+2. **`notebooks/stage3_grpo_rl.ipynb` (Stage 3 Outcome RL with `TRL` `GRPOTrainer`):**
+   * Samples `4` candidate patches per broken repo from `focustiki/eigentiki-v2`, scores each in a live `pytest` sandbox (`+1.0` unit tests pass, `+0.25` clean AST valid edit, `-0.5` invalid JSON), and publishes `focustiki/eigentiki-v3`.
+3. **`notebooks/eval_stage2.ipynb` (`15` Turns, `1,536` Output Tokens, SHA Tracked Reports):**
+   * Evaluates all published models on the `25` held out repo bug suite and `164` problem HumanEval, saving collision free `eval_r2_*.json` reports.
