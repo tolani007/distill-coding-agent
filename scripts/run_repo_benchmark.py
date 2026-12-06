@@ -52,7 +52,30 @@ def materialize_repo(task: dict, workdir: Path) -> None:
         target.write_text(content, encoding="utf-8")
 
 
-def run_authoritative_pytest(task: dict, workdir: Path, timeout: int = 30) -> tuple[bool, str]:
+_SHIM_DIR: Path | None = None
+
+
+def ensure_python_shims() -> str:
+    """Ensure bash tool calls invoking python, python3, or pytest always use sys.executable."""
+    global _SHIM_DIR
+    if _SHIM_DIR is not None and _SHIM_DIR.exists():
+        return str(_SHIM_DIR)
+    shim_dir = Path(tempfile.gettempdir()) / f"_stage2_py_shims_{os.getpid()}"
+    shim_dir.mkdir(parents=True, exist_ok=True)
+    for name in ("python", "python3"):
+        p = shim_dir / name
+        if not p.exists():
+            p.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n', encoding="utf-8")
+            p.chmod(0o755)
+    pt = shim_dir / "pytest"
+    if not pt.exists():
+        pt.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m pytest -p no:cacheprovider "$@"\n', encoding="utf-8")
+        pt.chmod(0o755)
+    _SHIM_DIR = shim_dir
+    return str(shim_dir)
+
+
+def run_authoritative_pytest(task: dict, workdir: Path, timeout: int = 15) -> tuple[bool, str]:
     """Restore authoritative test files first (preventing test tampering), then run pytest."""
     for rel, content in task["test_files"].items():
         target = safe_resolve(workdir, rel)
@@ -180,7 +203,13 @@ def execute_tool(call: dict, workdir: Path, cmd_timeout: int = 10) -> tuple[str,
 
         if name == "bash":
             cmd = str(args.get("command", ""))
-            env = {**os.environ, "PYTHONPATH": str(workdir)}
+            shim_path = ensure_python_shims()
+            env = {
+                **os.environ,
+                "PYTHONPATH": str(workdir),
+                "PATH": f"{shim_path}:{os.environ.get('PATH', '')}",
+                "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+            }
             proc = subprocess.run(
                 cmd,
                 shell=True,
