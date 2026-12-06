@@ -104,15 +104,18 @@ def run_authoritative_pytest(task: dict, workdir: Path, timeout: int = 15) -> tu
 
 
 def parse_tool_calls(reply: str) -> tuple[bool, list[dict]]:
-    """Extract tool calls from <tool_call>...</tool_call> tags. Returns (valid_json, calls)."""
+    """Extract tool calls from <tool_call>...</tool_call> tags (or fenced json). Returns (valid_json, calls)."""
     blocks = re.findall(r"<tool_call>\s*(.*?)\s*</tool_call>", reply, flags=re.DOTALL)
     if not blocks:
+        if "<tool_call>" in reply:
+            # Truncated before closing </tool_call>
+            return False, []
         return True, []
 
     calls: list[dict] = []
     for raw in blocks:
         try:
-            parsed = json.loads(raw)
+            parsed = json.loads(raw, strict=False)
         except json.JSONDecodeError:
             return False, []
         if isinstance(parsed, dict):
@@ -127,18 +130,35 @@ def parse_tool_calls(reply: str) -> tuple[bool, list[dict]]:
     return True, calls
 
 
+TOOL_ALIASES = {
+    "run_command": "bash",
+    "shell": "bash",
+    "view_file": "read",
+    "read_file": "read",
+    "write_to_file": "write",
+    "write_file": "write",
+    "replace_file_content": "edit",
+    "edit_file": "edit",
+}
+
 ARG_ALIASES = {
     "cmd": "command",
+    "CommandLine": "command",
     "file_path": "path",
     "filepath": "path",
     "file": "path",
     "filename": "path",
+    "AbsolutePath": "path",
+    "TargetFile": "path",
+    "CodeContent": "content",
     "old_text": "oldText",
     "old_str": "oldText",
     "search": "oldText",
+    "TargetContent": "oldText",
     "new_text": "newText",
     "new_str": "newText",
     "replace": "newText",
+    "ReplacementContent": "newText",
 }
 
 
@@ -152,7 +172,8 @@ def unwrap_tool_call(call: dict) -> tuple[str, dict | None, str | None]:
     """
     if isinstance(call.get("function"), dict):
         call = call["function"]
-    name = str(call.get("name", "") or "")
+    raw_name = str(call.get("name", "") or "")
+    name = TOOL_ALIASES.get(raw_name, raw_name)
     args = call.get("arguments", call.get("parameters"))
     if args is None:
         args = {}
@@ -259,7 +280,14 @@ def run_agent_on_suite(
 
             messages = [
                 {"role": "system", "content": PI_SYSTEM_PROMPT},
-                {"role": "user", "content": task["prompt"] + "\n\nThe repository is in your current working directory. Use relative paths such as src/app.py."},
+                {
+                    "role": "user",
+                    "content": (
+                        task["prompt"]
+                        + "\n\nThe repository is in your current working directory. Use relative paths such as src/app.py. "
+                        "Keep each <think> block concise (2 to 4 sentences) so your <tool_call> JSON is never cut off."
+                    ),
+                },
             ]
 
             turns_used = 0
@@ -290,21 +318,31 @@ def run_agent_on_suite(
                 if not valid_json or not calls:
                     error_states_seen += 1
                     prev_had_error = True
-                    messages.append(
-                        {
-                            "role": "tool",
-                            "content": "Error: malformed <tool_call> JSON. Output a valid JSON list of tool objects.",
-                        }
+                    was_cut = "<tool_call>" in reply and "</tool_call>" not in reply
+                    err_hint = (
+                        "Error: your <tool_call> was cut off before </tool_call>. Keep <think> under 3 short sentences and use edit instead of rewriting whole files."
+                        if was_cut
+                        else "Error: malformed <tool_call> JSON. Output a valid JSON list of tool objects inside <tool_call>...</tool_call>."
                     )
+                    if verbose:
+                        print(f"    turn {turn}: [{'TRUNCATED' if was_cut else 'BAD_JSON'}]")
+                    messages.append({"role": "tool", "content": err_hint})
                     continue
 
                 outputs = []
+                call_summaries = []
                 step_error = False
                 for call in calls:
+                    cname, cargs, _ = unwrap_tool_call(call)
+                    arg_preview = (cargs or {}).get("command") or (cargs or {}).get("path") or ""
+                    call_summaries.append(f"{cname}({str(arg_preview)[:40]})")
                     out_txt, had_err = execute_tool(call, workdir)
                     outputs.append(out_txt)
                     if had_err:
                         step_error = True
+
+                if verbose:
+                    print(f"    turn {turn}: {', '.join(call_summaries)} -> {'ERR' if step_error else 'OK'}")
 
                 if step_error:
                     error_states_seen += 1
