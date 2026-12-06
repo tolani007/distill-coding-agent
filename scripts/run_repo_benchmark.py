@@ -65,11 +65,11 @@ def ensure_python_shims() -> str:
     for name in ("python", "python3"):
         p = shim_dir / name
         if not p.exists():
-            p.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n', encoding="utf-8")
+            p.write_text(f'#!/bin/sh\nexec "{sys.executable}" -B "$@"\n', encoding="utf-8")
             p.chmod(0o755)
     pt = shim_dir / "pytest"
     if not pt.exists():
-        pt.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m pytest -p no:cacheprovider "$@"\n', encoding="utf-8")
+        pt.write_text(f'#!/bin/sh\nexec "{sys.executable}" -B -m pytest -p no:cacheprovider "$@"\n', encoding="utf-8")
         pt.chmod(0o755)
     _SHIM_DIR = shim_dir
     return str(shim_dir)
@@ -82,10 +82,15 @@ def run_authoritative_pytest(task: dict, workdir: Path, timeout: int = 15) -> tu
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
 
-    env = {**os.environ, "PYTHONPATH": str(workdir), "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
+    env = {
+        **os.environ,
+        "PYTHONPATH": str(workdir),
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+    }
     try:
         proc = subprocess.run(
-            [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"],
+            [sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider"],
             cwd=str(workdir),
             env=env,
             capture_output=True,
@@ -208,6 +213,7 @@ def execute_tool(call: dict, workdir: Path, cmd_timeout: int = 10) -> tuple[str,
                 **os.environ,
                 "PYTHONPATH": str(workdir),
                 "PATH": f"{shim_path}:{os.environ.get('PATH', '')}",
+                "PYTHONDONTWRITEBYTECODE": "1",
                 "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
             }
             proc = subprocess.run(
