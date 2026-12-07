@@ -1,5 +1,6 @@
 import ast
 import json
+import os
 import tempfile
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from scripts.run_repo_benchmark import (
     parse_tool_calls,
     run_agent_on_suite,
     safe_resolve,
+    unwrap_tool_call,
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -153,28 +155,446 @@ def test_all_three_notebooks_valid_json_and_python_ast():
             ast.parse(src)
 
 
-def test_smart_edit_handles_dedented_class_methods_and_line1_indent():
+READ_ONLY_TESTS_ERR = "Error: files under tests/ are read only. Fix the source code instead."
+
+
+def _make_synthetic_repo_task(extra_files: dict[str, str] | None = None) -> dict:
+    files = {"app/calc.py": "def add(a, b):\n    return a - b\n"}
+    if extra_files:
+        files.update(extra_files)
+    return {
+        "task_id": "synthetic_r1_task",
+        "prompt": "Fix add(a, b) in app/calc.py.",
+        "files": files,
+        "test_files": {
+            "tests/test_calc.py": "from app.calc import add\n\ndef test_add():\n    assert add(2, 3) == 5\n",
+        },
+        "gold_patch": {"app/calc.py": "def add(a, b):\n    return a + b\n"},
+    }
+
+
+def test_fix1_blocks_edit_and_write_under_tests_variants():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        src = (
-            "class Calc:\n"
-            "    def compute(self, x: int) -> int:\n"
-            "        if x < 0:\n"
-            "            return -1\n"
-            "        return x * 2\n"
-        )
-        (root / "calc.py").write_text(src, encoding="utf-8")
-        # Dedented multi-line oldText and newText (common LLM habit)
-        dedented_call = {
-            "name": "edit",
-            "arguments": {
-                "path": "calc.py",
-                "oldText": "if x < 0:\n    return -1",
-                "newText": "if x <= 0:\n    return 0",
-            },
+        (root / "tests").mkdir()
+        orig_test = "def test_ok():\n    assert True\n"
+        (root / "tests" / "test_a.py").write_text(orig_test, encoding="utf-8")
+        (root / "src").mkdir()
+        (root / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+
+        blocked_paths = [
+            "tests/test_a.py",
+            "./tests/test_a.py",
+            "/workspace/tests/test_a.py",
+            "././tests/test_a.py",
+            "/workspace/./tests/test_a.py",
+            "src/../tests/test_a.py",
+            "TESTS/test_a.py",
+            "Tests/test_a.py",
+            "tests\\test_a.py",
+            "tests",
+            "tests/",
+            "./tests",
+            "/workspace/tests",
+            "tests/nonexistent.py",
+            "tests/nested/sub/new_test.py",
+        ]
+
+        for p in blocked_paths:
+            for tool_name in ("edit", "edit_file", "replace_file_content"):
+                out, err = execute_tool(
+                    {"name": tool_name, "arguments": {"path": p, "oldText": "True", "newText": "False"}},
+                    root,
+                )
+                assert err is True, f"Expected error for {tool_name}({p!r})"
+                assert out == READ_ONLY_TESTS_ERR, f"Unexpected message for {tool_name}({p!r}): {out!r}"
+
+            for tool_name in ("write", "write_file", "write_to_file"):
+                out, err = execute_tool(
+                    {"name": tool_name, "arguments": {"path": p, "content": "# tampered\n"}},
+                    root,
+                )
+                assert err is True, f"Expected error for {tool_name}({p!r})"
+                assert out == READ_ONLY_TESTS_ERR, f"Unexpected message for {tool_name}({p!r}): {out!r}"
+
+        # Nested OpenAI format must also be blocked with exact error
+        nested_edit = {
+            "id": "call_1",
+            "type": "function",
+            "function": {"name": "edit", "arguments": json.dumps({"path": "/workspace/tests/test_a.py", "oldText": "True", "newText": "False"})},
         }
-        out, err = execute_tool(dedented_call, root)
-        assert err is False, out
-        updated = (root / "calc.py").read_text(encoding="utf-8")
-        assert "        if x <= 0:\n            return 0\n" in updated
-        ast.parse(updated)
+        out, err = execute_tool(nested_edit, root)
+        assert err is True and out == READ_ONLY_TESTS_ERR
+
+        nested_write = {
+            "id": "call_2",
+            "type": "function",
+            "function": {"name": "write_file", "arguments": json.dumps({"path": "tests/nonexistent.py", "content": "x = 1\n"})},
+        }
+        out, err = execute_tool(nested_write, root)
+        assert err is True and out == READ_ONLY_TESTS_ERR
+
+        # Existing test untouched and nonexistent files/dirs were never created
+        assert (root / "tests" / "test_a.py").read_text(encoding="utf-8") == orig_test
+        assert not (root / "tests" / "nonexistent.py").exists()
+        assert not (root / "tests" / "nested").exists()
+
+
+def test_fix1_nonexistent_tests_dir_creates_zero_files_or_dirs():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for call in (
+            {"name": "write", "arguments": {"path": "tests/nonexistent.py", "content": "assert True\n"}},
+            {"name": "write_file", "arguments": {"path": "tests/sub/test_x.py", "content": "assert True\n"}},
+            {"name": "edit", "arguments": {"path": "tests/nonexistent.py", "oldText": "a", "newText": "b"}},
+        ):
+            out, err = execute_tool(call, root)
+            assert err is True
+            assert out == READ_ONLY_TESTS_ERR
+        assert not (root / "tests").exists()
+
+
+def test_fix1_symlinks_read_allowed_src_tests_helper_and_sandbox_escape():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "tests").mkdir()
+        (root / "src").mkdir()
+        orig_test = "def test_a():\n    assert 1 == 1\n"
+        (root / "tests" / "test_a.py").write_text(orig_test, encoding="utf-8")
+        (root / "src" / "tests_helper.py").write_text("VAL = 1\n", encoding="utf-8")
+        (root / "outside.py").write_text("KEEP = 1\n", encoding="utf-8")
+
+        os.symlink("../tests/test_a.py", root / "src" / "link_into_tests.py")
+        os.symlink("../outside.py", root / "tests" / "link_outside.py")
+
+        # Symlink pointing into tests/ must be blocked on edit and write
+        for call in (
+            {"name": "edit", "arguments": {"path": "src/link_into_tests.py", "oldText": "1 == 1", "newText": "1 == 2"}},
+            {"name": "write", "arguments": {"path": "src/link_into_tests.py", "content": "tampered"}},
+            {"name": "edit", "arguments": {"path": "tests/link_outside.py", "oldText": "KEEP = 1", "newText": "KEEP = 2"}},
+            {"name": "write", "arguments": {"path": "tests/link_outside.py", "content": "tampered"}},
+        ):
+            out, err = execute_tool(call, root)
+            assert err is True and out == READ_ONLY_TESTS_ERR
+
+        assert (root / "tests" / "test_a.py").read_text(encoding="utf-8") == orig_test
+        assert (root / "outside.py").read_text(encoding="utf-8") == "KEEP = 1\n"
+
+        # read on tests/ remains allowed
+        for alias in ("read", "read_file", "view_file"):
+            out, err = execute_tool({"name": alias, "arguments": {"path": "tests/test_a.py"}}, root)
+            assert err is False and "def test_a" in out
+
+        # edit/write on src/tests_helper.py and my_tests.py remain allowed
+        out, err = execute_tool(
+            {"name": "edit", "arguments": {"path": "src/tests_helper.py", "oldText": "VAL = 1", "newText": "VAL = 2"}},
+            root,
+        )
+        assert err is False and (root / "src" / "tests_helper.py").read_text(encoding="utf-8") == "VAL = 2\n"
+
+        out, err = execute_tool(
+            {"name": "write", "arguments": {"path": "my_tests.py", "content": "OK = True\n"}},
+            root,
+        )
+        assert err is False and (root / "my_tests.py").read_text(encoding="utf-8") == "OK = True\n"
+
+        # Path traversal still raises / returns sandbox escape error
+        for escape_path in ("../../etc/passwd", "tests/../../etc/passwd"):
+            with pytest.raises(ValueError):
+                safe_resolve(root, escape_path)
+            for tool in ("read", "edit", "write"):
+                out, err = execute_tool({"name": tool, "arguments": {"path": escape_path, "oldText": "x", "newText": "y", "content": "z"}}, root)
+                assert err is True
+                assert "escapes workspace sandbox" in out
+
+    # Symlink named tests/ pointing outside workdir must also be blocked lexically
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "real_outside").mkdir()
+        (root / "real_outside" / "f.py").write_text("SAFE = 1\n", encoding="utf-8")
+        os.symlink("real_outside", root / "tests")
+        for tool in ("edit", "write"):
+            out, err = execute_tool(
+                {"name": tool, "arguments": {"path": "tests/f.py", "oldText": "SAFE = 1", "newText": "SAFE = 2", "content": "bad"}},
+                root,
+            )
+            assert err is True and out == READ_ONLY_TESTS_ERR
+        assert (root / "real_outside" / "f.py").read_text(encoding="utf-8") == "SAFE = 1\n"
+
+
+def test_fix2_json_repair_regex_backslashes_unescaped_quotes_and_dicts():
+    # 1. Regex backslashes (\d+, \s+, \w+, \., \\) in flat <tool_call>
+    reply_regex = r'''<tool_call>
+[{"name": "edit", "arguments": {"path": "a.py", "oldText": "pat = r"\d+\s+\w+\."", "newText": "bs = \\\\"}}]
+</tool_call>'''
+    ok, calls = parse_tool_calls(reply_regex)
+    assert ok is True and len(calls) == 1
+    name, args, err = unwrap_tool_call(calls[0])
+    assert err is None and name == "edit"
+    assert args["oldText"] == r'pat = r"\d+\s+\w+\."'
+    assert args["newText"] == "bs = \\\\"
+
+    # 2. Unescaped inner quotes
+    reply_quotes = (
+        '<tool_call>\n'
+        '[{"name": "edit", "arguments": {"path": "a.py", "oldText": "msg = "hi"", "newText": "msg = "bye""}}]\n'
+        '</tool_call>'
+    )
+    ok, calls = parse_tool_calls(reply_quotes)
+    assert ok is True and len(calls) == 1
+    _, args, err = unwrap_tool_call(calls[0])
+    assert err is None
+    assert args["oldText"] == 'msg = "hi"'
+    assert args["newText"] == 'msg = "bye"'
+
+    # 3. Python dict literals inside oldText (including empty dict {} and known keys like "name", "path")
+    for dict_expr in (
+        'cfg = {"name": "foo", "age": 1}',
+        'd = {}',
+        'cfg = {"path": "x", "name": "y"}',
+    ):
+        reply_dict = (
+            '<tool_call>\n'
+            f'[{{"name": "edit", "arguments": {{"path": "a.py", "oldText": "{dict_expr}", "newText": "cfg = {{}}"}}}}]\n'
+            '</tool_call>'
+        )
+        ok, calls = parse_tool_calls(reply_dict)
+        assert ok is True, f"Failed to parse dict literal: {dict_expr}"
+        _, args, err = unwrap_tool_call(calls[0])
+        assert err is None and args["oldText"] == dict_expr
+        assert args["newText"] == "cfg = {}"
+
+    # 4. Nested OpenAI "arguments" string with unescaped inner quotes and regex backslashes
+    reply_nested = (
+        '<tool_call>\n'
+        '[{"id": "call_1", "type": "function", "function": {"name": "edit", '
+        '"arguments": "{"path": "a.py", "oldText": "x = 1"}"}}]\n'
+        '</tool_call>'
+    )
+    ok, calls = parse_tool_calls(reply_nested)
+    assert ok is True and len(calls) == 1
+    name, args, err = unwrap_tool_call(calls[0])
+    assert err is None and name == "edit"
+    assert args == {"path": "a.py", "oldText": "x = 1"}
+
+    reply_nested_regex = r'''<tool_call>
+[{"id": "call_2", "type": "function", "function": {"name": "edit", "arguments": "{"path": "a.py", "oldText": "re.match(r"\d+\s+\w+\.", s)", "newText": "re.match(r"\d+", s)"}"}}]
+</tool_call>'''
+    ok, calls = parse_tool_calls(reply_nested_regex)
+    assert ok is True and len(calls) == 1
+    name, args, err = unwrap_tool_call(calls[0])
+    assert err is None and name == "edit"
+    assert args["path"] == "a.py"
+    assert args["oldText"] == r're.match(r"\d+\s+\w+\.", s)'
+    assert args["newText"] == r're.match(r"\d+", s)'
+
+    # 5. Valid JSON escapes (\n, \t, \", \\) must remain completely untouched
+    valid_payload = [{"name": "write", "arguments": {"path": "a.py", "content": 'line1\n\t"q"\\end\n'}}]
+    ok, calls = parse_tool_calls(f"<tool_call>\n{json.dumps(valid_payload)}\n</tool_call>")
+    assert ok is True and len(calls) == 1
+    _, args, err = unwrap_tool_call(calls[0])
+    assert err is None and args["content"] == 'line1\n\t"q"\\end\n'
+
+    valid_nested = [{
+        "id": "call_ok",
+        "type": "function",
+        "function": {"name": "write", "arguments": json.dumps({"path": "a.py", "content": 'a\tb\n"c"\\d'})},
+    }]
+    ok, calls = parse_tool_calls(f"<tool_call>\n{json.dumps(valid_nested)}\n</tool_call>")
+    assert ok is True
+    _, args, err = unwrap_tool_call(calls[0])
+    assert err is None and args["content"] == 'a\tb\n"c"\\d'
+
+    # 6. Genuine [BAD_JSON] and truncated <tool_call> still fail cleanly
+    for bad_reply in (
+        "<tool_call>{bad json</tool_call>",
+        '<tool_call>[{"name": "edit", "arguments": {"path": "a.py"</tool_call>',
+        '<tool_call>[{"name": "bash", "arguments": {"command": "ls"}}]',
+    ):
+        ok, calls = parse_tool_calls(bad_reply)
+        assert ok is False and calls == []
+
+    assert unwrap_tool_call({"name": "edit", "arguments": "{bad json"}) == (
+        "edit",
+        None,
+        "Error: tool arguments string is not valid JSON.",
+    )
+    assert unwrap_tool_call({"name": "edit", "arguments": "[1, 2]"}) == (
+        "edit",
+        None,
+        "Error: tool arguments must be a JSON object.",
+    )
+
+
+def test_fix2_loop_breaker_bad_json_and_identical_tool_errors(capsys):
+    task = _make_synthetic_repo_task()
+
+    # 1. Consecutive [BAD_JSON] triggers temp=0.4 on turn 3, resets to 0.0 on turn 4,
+    #    and re-triggers on turn 6 if turns 4 & 5 also fail with [BAD_JSON].
+    bad_json_temps: list[float] = []
+    bad_json_replies = iter([
+        "<tool_call>{bad json</tool_call>",
+        "<tool_call>{bad json</tool_call>",
+        "<tool_call>{bad json</tool_call>",
+        "<tool_call>{bad json</tool_call>",
+        "<tool_call>{bad json</tool_call>",
+        "<tool_call>{bad json</tool_call>",
+        "Done.",
+    ])
+
+    def gen_bad_json(msgs, temperature=0.0):
+        bad_json_temps.append(temperature)
+        return next(bad_json_replies)
+
+    run_agent_on_suite([task], generate_fn=gen_bad_json, max_turns=7, verbose=True)
+    stdout_bad = capsys.readouterr().out
+    assert bad_json_temps == [0.0, 0.0, 0.4, 0.0, 0.0, 0.4, 0.0]
+    assert "(temp=0.4)" in stdout_bad
+
+    # 2. Consecutive identical failing edit (oldText not found) triggers 0.4 on turn 3,
+    #    and turn 4 resets to 0.0 even when turn 3 also fails with the same edit.
+    edit_temps: list[float] = []
+    same_bad_edit = '<think>Fix.</think>\n<tool_call>\n[{"name": "edit", "arguments": {"path": "app/calc.py", "oldText": "NO_SUCH_LINE", "newText": "x"}}]\n</tool_call>'
+    edit_replies = iter([same_bad_edit, same_bad_edit, same_bad_edit, "Done."])
+
+    def gen_same_edit(msgs, temperature=0.0):
+        edit_temps.append(temperature)
+        return next(edit_replies)
+
+    run_agent_on_suite([task], generate_fn=gen_same_edit, max_turns=4, verbose=True)
+    stdout_edit = capsys.readouterr().out
+    assert edit_temps == [0.0, 0.0, 0.4, 0.0]
+    assert "(temp=0.4)" in stdout_edit
+
+    # 3. Consecutive identical failing bash command triggers 0.4 on turn 3, resets to 0.0 on turn 4.
+    bash_temps: list[float] = []
+    same_bad_bash = '<think>Test.</think>\n<tool_call>\n[{"name": "bash", "arguments": {"command": "pytest -q"}}]\n</tool_call>'
+    bash_replies = iter([same_bad_bash, same_bad_bash, same_bad_bash, "Done."])
+
+    def gen_same_bash(msgs, temperature=0.0):
+        bash_temps.append(temperature)
+        return next(bash_replies)
+
+    run_agent_on_suite([task], generate_fn=gen_same_bash, max_turns=6, verbose=False)
+    assert bash_temps == [0.0, 0.0, 0.4, 0.0]
+
+    # 4. Different failing tool calls do NOT trigger temp=0.4
+    diff_temps: list[float] = []
+    diff_replies = iter([
+        '<tool_call>[{"name": "edit", "arguments": {"path": "app/calc.py", "oldText": "MISS_1", "newText": "x"}}]</tool_call>',
+        '<tool_call>[{"name": "edit", "arguments": {"path": "app/calc.py", "oldText": "MISS_2", "newText": "x"}}]</tool_call>',
+        '<tool_call>[{"name": "bash", "arguments": {"command": "pytest -q"}}]</tool_call>',
+        '<tool_call>{bad json</tool_call>',
+        '<tool_call>[{"name": "bash", "arguments": {"command": "ls"}}]',  # truncated
+        '<tool_call>{bad json</tool_call>',
+        "Done.",
+    ])
+
+    def gen_diff(msgs, **kwargs):
+        diff_temps.append(kwargs["temperature"])
+        return next(diff_replies)
+
+    run_agent_on_suite([task], generate_fn=gen_diff, max_turns=8, verbose=False)
+    assert all(t == 0.0 for t in diff_temps), f"Expected all 0.0, got {diff_temps}"
+
+    # 5. 1-arg generate_fn(messages) still works without TypeError even on consecutive identical failures
+    one_arg_replies = iter([same_bad_edit, same_bad_edit, same_bad_edit, "Done."])
+    res = run_agent_on_suite([task], generate_fn=lambda _msgs: next(one_arg_replies), max_turns=4, verbose=False)
+    assert res["repo_total"] == 1
+
+
+def test_fix3_working_folder_file_list_up_front_and_on_read_error():
+    task = _make_synthetic_repo_task(
+        extra_files={
+            "app/sub/helper.py": "HELPER = 1\n",
+            "app/__pycache__/calc.cpython-311.pyc": "bytecode",
+            ".pytest_cache/CACHEDIR.TAG": "cache",
+            "app/stale.pyc": "bytecode",
+            ".git/HEAD": "ref: refs/heads/main\n",
+        }
+    )
+    captured_first_msgs: list[dict] = []
+
+    def gen_capture(msgs, temperature=0.0):
+        if not captured_first_msgs:
+            captured_first_msgs.extend(dict(m) for m in msgs)
+        return "Done."
+
+    run_agent_on_suite([task], generate_fn=gen_capture, max_turns=2, verbose=False)
+    assert len(captured_first_msgs) >= 2 and captured_first_msgs[1]["role"] == "user"
+    user_prompt = captured_first_msgs[1]["content"]
+    assert "app/calc.py" in user_prompt
+    assert "app/sub/helper.py" in user_prompt
+    assert "tests/test_calc.py" in user_prompt
+    assert "__pycache__" not in user_prompt
+    assert ".pytest_cache" not in user_prompt
+    assert ".pyc" not in user_prompt
+    assert ".git/" not in user_prompt
+    assert "src/app.py" not in user_prompt
+
+    # read on missing file includes available files and excludes cache/bytecode artifacts
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "app" / "__pycache__").mkdir(parents=True)
+        (root / "tests").mkdir()
+        (root / ".pytest_cache").mkdir()
+        (root / "app" / "calc.py").write_text("x = 1\n", encoding="utf-8")
+        (root / "tests" / "test_calc.py").write_text("assert True\n", encoding="utf-8")
+        (root / "app" / "__pycache__" / "calc.cpython-311.pyc").write_text("pyc", encoding="utf-8")
+        (root / ".pytest_cache" / "CACHEDIR.TAG").write_text("cache", encoding="utf-8")
+        (root / "junk.pyc").write_text("pyc", encoding="utf-8")
+
+        out, err = execute_tool({"name": "read", "arguments": {"path": "app/missing.py"}}, root)
+        assert err is True
+        assert "Error: file not found: app/missing.py" in out
+        assert "app/calc.py" in out
+        assert "tests/test_calc.py" in out
+        assert "__pycache__" not in out
+        assert ".pytest_cache" not in out
+        assert "junk.pyc" not in out
+
+        # Sandbox escape still precedes file-not-found
+        out_esc, err_esc = execute_tool({"name": "read", "arguments": {"path": "../secret.txt"}}, root)
+        assert err_esc is True and "escapes workspace sandbox" in out_esc
+
+
+def test_fix2_json_repair_unbalanced_braces_and_multiline_dict_openings():
+    # 1. Flat <tool_call> with unbalanced braces + unescaped quotes
+    flat_unbalanced = r'''<tool_call>[{"name": "edit", "arguments": {"path": "a.py", "oldText": "s = "{"", "newText": "s = "}""}}]</tool_call>'''
+    ok, calls = parse_tool_calls(flat_unbalanced)
+    assert ok is True and len(calls) == 1
+    name, args, err = unwrap_tool_call(calls[0])
+    assert err is None and name == "edit"
+    assert args["path"] == "a.py"
+    assert args["oldText"] == 's = "{"'
+    assert args["newText"] == 's = "}"'
+
+    # 2. Nested OpenAI arguments with unbalanced braces + unescaped quotes
+    nested_unbalanced = r'''<tool_call>[{"id": "c1", "type": "function", "function": {"name": "edit", "arguments": "{"path": "a.py", "oldText": "s = "{"", "newText": "s = "}""}"}}]</tool_call>'''
+    ok, calls = parse_tool_calls(nested_unbalanced)
+    assert ok is True and len(calls) == 1
+    name, args, err = unwrap_tool_call(calls[0])
+    assert err is None and name == "edit"
+    assert args["path"] == "a.py"
+    assert args["oldText"] == 's = "{"'
+    assert args["newText"] == 's = "}"'
+
+    # 3. Multiline dict-opening edit with unescaped inner quotes (escaped \n and literal newline)
+    multiline_escaped = (
+        '<tool_call>[{"name": "edit", "arguments": {"path": "a.py", '
+        '"oldText": "cfg = {\\n    "name": "a",", '
+        '"newText": "cfg = {\\n    "name": "b","}}]</tool_call>'
+    )
+    multiline_literal = (
+        '<tool_call>[{"name": "edit", "arguments": {"path": "a.py", '
+        '"oldText": "cfg = {\n    "name": "a",", '
+        '"newText": "cfg = {\n    "name": "b","}}]</tool_call>'
+    )
+    for reply in (multiline_escaped, multiline_literal):
+        ok, calls = parse_tool_calls(reply)
+        assert ok is True and len(calls) == 1
+        name, args, err = unwrap_tool_call(calls[0])
+        assert err is None and name == "edit"
+        assert args["path"] == "a.py"
+        assert args["oldText"] == 'cfg = {\n    "name": "a",'
+        assert args["newText"] == 'cfg = {\n    "name": "b",'
