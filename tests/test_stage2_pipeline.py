@@ -151,3 +151,30 @@ def test_all_three_notebooks_valid_json_and_python_ast():
         for cell in code_cells:
             src = "".join(ln for ln in cell["source"] if not ln.lstrip().startswith("!"))
             ast.parse(src)
+
+
+def test_smart_edit_handles_dedented_class_methods_and_line1_indent():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        src = (
+            "class Calc:\n"
+            "    def compute(self, x: int) -> int:\n"
+            "        if x < 0:\n"
+            "            return -1\n"
+            "        return x * 2\n"
+        )
+        (root / "calc.py").write_text(src, encoding="utf-8")
+        # Dedented multi-line oldText and newText (common LLM habit)
+        dedented_call = {
+            "name": "edit",
+            "arguments": {
+                "path": "calc.py",
+                "oldText": "if x < 0:\n    return -1",
+                "newText": "if x <= 0:\n    return 0",
+            },
+        }
+        out, err = execute_tool(dedented_call, root)
+        assert err is False, out
+        updated = (root / "calc.py").read_text(encoding="utf-8")
+        assert "        if x <= 0:\n            return 0\n" in updated
+        ast.parse(updated)

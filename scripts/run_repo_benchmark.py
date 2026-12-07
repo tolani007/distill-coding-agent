@@ -187,6 +187,68 @@ def unwrap_tool_call(call: dict) -> tuple[str, dict | None, str | None]:
     return name, {ARG_ALIASES.get(k, k): v for k, v in args.items()}, None
 
 
+def _line_indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
+def _dedent_lines(lines: list[str]) -> tuple[list[str], int]:
+    non_empty = [ln for ln in lines if ln.strip()]
+    if not non_empty:
+        return lines, 0
+    min_ind = min(_line_indent(ln) for ln in non_empty)
+    return [ln[min_ind:] if ln.strip() else "" for ln in lines], min_ind
+
+
+def apply_smart_edit(file_text: str, old_text: str, new_text: str) -> tuple[str | None, str | None]:
+    """Apply oldText -> newText with indentation-aware fallback (matching Aider/SWE-agent behavior).
+
+    Handles three common LLM formatting habits safely:
+    1. Exact substring match (preventing double-indentation when line 1 of oldText omitted leading spaces).
+    2. Dedented multi-line block match (re-indenting newText to match the file's block indentation).
+    3. Trailing whitespace differences on matched lines.
+    """
+    if not old_text:
+        return None, "oldText is empty"
+
+    if old_text in file_text:
+        idx = file_text.index(old_text)
+        line_start = file_text.rfind("\n", 0, idx) + 1
+        leading_prefix = file_text[line_start:idx]
+        adj_new = new_text
+        # Guard against double-indentation when LLM omitted leading spaces on line 1 of oldText only
+        if leading_prefix and leading_prefix.strip() == "" and not old_text.startswith(" ") and new_text.startswith(leading_prefix):
+            adj_new = new_text[len(leading_prefix) :]
+        return file_text[:idx] + adj_new + file_text[idx + len(old_text) :], None
+
+    file_lines = file_text.splitlines()
+    old_lines = old_text.splitlines()
+    new_lines = new_text.splitlines()
+    if not old_lines:
+        return None, "oldText has no lines"
+
+    ded_old, _ = _dedent_lines(old_lines)
+    ded_old_rstripped = [ln.rstrip() for ln in ded_old]
+    ded_new, _ = _dedent_lines(new_lines)
+
+    matches: list[tuple[int, int]] = []
+    n_old = len(old_lines)
+    for i in range(len(file_lines) - n_old + 1):
+        window = file_lines[i : i + n_old]
+        ded_win, win_min_indent = _dedent_lines(window)
+        if [ln.rstrip() for ln in ded_win] == ded_old_rstripped:
+            matches.append((i, win_min_indent))
+
+    if len(matches) == 1:
+        start_idx, base_indent = matches[0]
+        pad = " " * base_indent
+        reindented_new = [(pad + ln) if ln.strip() else "" for ln in ded_new]
+        updated_lines = file_lines[:start_idx] + reindented_new + file_lines[start_idx + n_old :]
+        trailing_nl = "\n" if file_text.endswith("\n") else ""
+        return "\n".join(updated_lines) + trailing_nl, None
+
+    return None, "oldText not found"
+
+
 def execute_tool(call: dict, workdir: Path, cmd_timeout: int = 10) -> tuple[str, bool]:
     """Execute one sandboxed tool call. Returns (output_text, had_error)."""
     name, args, err = unwrap_tool_call(call)
@@ -219,11 +281,12 @@ def execute_tool(call: dict, workdir: Path, cmd_timeout: int = 10) -> tuple[str,
             for e in edit_list:
                 if not isinstance(e, dict):
                     return "Error: each entry in edits must be an object with oldText and newText.", True
-                old_text = e.get("oldText", e.get("old_str", ""))
-                new_text = e.get("newText", e.get("new_str", ""))
-                if not old_text or old_text not in text:
-                    return f"Error: oldText not found in {args.get('path')}. Read the file first to get exact lines.", True
-                text = text.replace(old_text, new_text, 1)
+                old_text = str(e.get("oldText", e.get("old_str", "")) or "")
+                new_text = str(e.get("newText", e.get("new_str", "")) or "")
+                updated, edit_err = apply_smart_edit(text, old_text, new_text)
+                if updated is None:
+                    return f"Error: {edit_err} in {args.get('path')}. Read the file first to get exact lines.", True
+                text = updated
             target.write_text(text, encoding="utf-8")
             return f"Edited {args.get('path')} successfully.", False
 
