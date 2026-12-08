@@ -950,4 +950,53 @@ def test_stage55_bm25_repo_map_ranks_target_file_without_oracle_patch():
         assert "test_autodetector.py" not in rmap
 
 
+def test_base_gemma_vs_blender_formatter_and_markdown_table():
+    from harbor_grpo.compare_base_vs_blender import (
+        format_comparison_markdown,
+        format_messages_for_base_gemma,
+    )
+
+    raw_msgs = [
+        {"role": "system", "content": "SYS_PROMPT"},
+        {"role": "user", "content": "Fix src/build_scene.py"},
+        {"role": "assistant", "content": '<think>Read</think><tool_call>[{"name":"read","arguments":{"path":"src/build_scene.py"}}]</tool_call>'},
+        {"role": "tool", "content": "import bpy"},
+    ]
+    conv = format_messages_for_base_gemma(raw_msgs)
+    assert [m["role"] for m in conv] == ["user", "assistant", "user"]
+    assert conv[0]["content"].startswith("SYS_PROMPT\n\nFix src/build_scene.py")
+    assert conv[2]["content"] == "<tool_response>\nimport bpy\n</tool_response>"
+
+    md = format_comparison_markdown(
+        {
+            "base_report": {
+                "repo_resolved": 2,
+                "repo_total": 30,
+                "repo_resolve_rate": round(2 / 30, 4),
+                "tool_json_valid_rate": 0.45,
+                "valid_tool_attempts": 9,
+                "total_tool_attempts": 20,
+                "families": {
+                    "camera_render": {"passed": 0, "total": 6, "pass_rate": 0.0},
+                },
+            },
+            "agent_report": {
+                "repo_resolved": 30,
+                "repo_total": 30,
+                "repo_resolve_rate": 1.0,
+                "tool_json_valid_rate": 1.0,
+                "valid_tool_attempts": 90,
+                "total_tool_attempts": 90,
+                "families": {
+                    "camera_render": {"passed": 6, "total": 6, "pass_rate": 1.0},
+                },
+            },
+        }
+    )
+    assert "Base `unsloth/gemma-2-9b-it`" in md
+    assert "Trained `focustiki/eigentiki-v5-blender`" in md
+    assert "`30 / 30` (`100.0%`)" in md
+
+
+
 

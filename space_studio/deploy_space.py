@@ -7,7 +7,6 @@ import json
 import os
 from pathlib import Path
 import time
-import urllib.request
 
 import modal
 
@@ -32,7 +31,7 @@ def deploy_and_verify_space() -> dict:
     token = os.environ["HF_TOKEN"].strip()
     api = HfApi(token=token)
 
-    print(f"Creating/updating ZeroGPU Gradio Space: {SPACE_ID} ...", flush=True)
+    print(f"Updating ZeroGPU Gradio Space: {SPACE_ID} ...", flush=True)
     api.create_repo(
         repo_id=SPACE_ID,
         repo_type="space",
@@ -51,12 +50,14 @@ def deploy_and_verify_space() -> dict:
         repo_id=SPACE_ID,
         repo_type="space",
         ignore_patterns=["__pycache__/*", "*.pyc", "deploy_space.py"],
-        commit_message="Deploy Eigentiki v5 ZeroGPU 3D Blender 4.2 LTS + Python SWE Studio",
+        commit_message="Add 1-click Side by Side Base Gemma 2 9B vs Eigentiki v5 Blender comparison tab",
     )
-    print("Uploaded Space files! Waiting for ZeroGPU Space build & model pack...", flush=True)
+    print("Uploaded Space files! Waiting for ZeroGPU Space rebuild and model pack...", flush=True)
+    time.sleep(12)
 
     t0 = time.monotonic()
     last_stage = ""
+    client = None
     while time.monotonic() - t0 < 1500:
         rt = api.get_space_runtime(repo_id=SPACE_ID)
         stage = str(getattr(rt, "stage", ""))
@@ -64,17 +65,25 @@ def deploy_and_verify_space() -> dict:
         if stage != last_stage:
             print(f"  [{int(time.monotonic() - t0):4d}s] stage={stage} | hardware={hw}", flush=True)
             last_stage = stage
-        if stage == "RUNNING":
-            break
         if "ERROR" in stage:
             raw_err = getattr(rt, "raw", {}) or {}
             raise RuntimeError(f"Space entered {stage}: {raw_err}")
+        if stage == "RUNNING":
+            try:
+                cand_client = Client(SPACE_ID, token=token, httpx_kwargs={"timeout": 300})
+                api_dict = cand_client.view_api(print_info=False, return_format="dict")
+                named_eps = api_dict.get("named_endpoints", {}) if isinstance(api_dict, dict) else {}
+                if "/compare_base_vs_eigentiki" in named_eps:
+                    client = cand_client
+                    break
+                print("  [wait] Old Space revision still serving; waiting for new revision rollout...", flush=True)
+            except Exception as exc:
+                print(f"  [wait] Space transitioning ({exc}); retrying...", flush=True)
         time.sleep(10)
     else:
-        raise TimeoutError("Space did not reach RUNNING within 1500s")
+        raise TimeoutError("Space did not reach RUNNING with /compare_base_vs_eigentiki within 1500s")
 
-    print("Space reached RUNNING! Running real end-to-end API smoke test via gradio_client...", flush=True)
-    client = Client(SPACE_ID, token=token, httpx_kwargs={"timeout": 300})
+    print("New Space revision is RUNNING! Smoke-testing /compare_base_vs_eigentiki via gradio_client...", flush=True)
     preset_key = "1. 3D Cycles Studio Render (Blender 4.2 camera_render)"
     prompt = (
         "Fix src/build_scene.py so 'StudioCam' frames 'HeroSubject' (torus) at the origin, add a LIGHT object, "
@@ -98,16 +107,25 @@ def deploy_and_verify_space() -> dict:
         "if __name__ == '__main__':\n"
         "    build()\n"
     )
-    trace_md, final_code, png_res, obj_res = client.predict(
+    (
+        banner_md,
+        base_trace_md,
+        _base_code,
+        _base_png,
+        _base_obj,
+        agent_trace_md,
+        _agent_code,
+        agent_png,
+        agent_obj,
+    ) = client.predict(
         preset_key,
-        "focustiki/eigentiki-v5-blender",
         prompt,
         buggy_code,
-        6,
-        api_name="/run_eigentiki_studio",
+        5,
+        api_name="/compare_base_vs_eigentiki",
     )
 
-    png_path = png_res["path"] if isinstance(png_res, dict) else str(png_res or "")
+    png_path = agent_png["path"] if isinstance(agent_png, dict) else str(agent_png or "")
     png_magic_ok = False
     if png_path and Path(png_path).exists():
         png_magic_ok = Path(png_path).read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
@@ -115,10 +133,13 @@ def deploy_and_verify_space() -> dict:
     return {
         "space_url": f"https://huggingface.co/spaces/{SPACE_ID}",
         "stage": "RUNNING",
-        "verifier_passed": "PASSED ALL AUTHORITATIVE VERIFIER CHECKS" in trace_md,
-        "png_magic_ok": png_magic_ok,
-        "has_3d_obj": bool(obj_res),
-        "trace_tail": trace_md[-450:],
+        "banner_md": banner_md,
+        "base_passed": "PASSED ALL AUTHORITATIVE VERIFIER CHECKS" in base_trace_md,
+        "agent_passed": "PASSED ALL AUTHORITATIVE VERIFIER CHECKS" in agent_trace_md,
+        "agent_png_magic_ok": png_magic_ok,
+        "agent_has_3d_obj": bool(agent_obj),
+        "base_trace_tail": base_trace_md[-350:],
+        "agent_trace_tail": agent_trace_md[-350:],
     }
 
 

@@ -28,16 +28,16 @@ I built this repository to train **`eigentiki`** (`Gemma 2 9B`) from a supervise
 | Stage 5 Round 1 (Per Family 3D Curriculum + SVD) | **`4 / 25` (`16.0%`)** | `0 / 16` (blind shell) | `20 / 30` (`66.7%`, `shader 6/6`, `hierarchy 6/6`) | `93.3%` | `107 / 164` (`65.24%`) |
 | **`focustiki/eigentiki-v5-blender`** (Stage 5.5 Full 5 Family GRPO) | **`4 / 25` (`16.0%`, `2.0x` v3)** | `0 / 16` (3D specialist) | **`30 / 30` (`100.0%`, `6/6` all 5 families)** | **`100.0%`** | **`107 / 164` (`65.24%`)** |
 
-### Five Family `BlenderBench 30` Progression (`focustiki/eigentiki-v3` vs `v4-blender` vs `v5-blender`)
+### Five Family `BlenderBench 30` Progression (Base `Gemma 2 9B` vs `eigentiki-v3` vs `v4-blender` vs `v5-blender`)
 
-| Headless Blender `4.2.3 LTS` 3D Family | `eigentiki-v3` (Pre RL) | `eigentiki-v4-blender` (Stage 4) | Stage 5 Round 1 | **`eigentiki-v5-blender` (Stage 5.5 Final)** |
-| :--- | :--- | :--- | :--- | :--- |
-| `bmesh_geometry` (baked vertex extents + unit scale) | `0 / 6` (`0.0%`) | **`6 / 6` (`100.0%`)** | `2 / 6` (`33.3%`) | **`6 / 6` (`100.0%`)** |
-| `hierarchy_constraints` (collections, parenting, `TRACK_TO`) | `2 / 6` (`33.3%`) | `1 / 6` (`16.7%`) | **`6 / 6` (`100.0%`)** | **`6 / 6` (`100.0%`)** |
-| `shader_nodes` (`Noise -> ColorRamp -> Principled BSDF`) | `0 / 6` (`0.0%`) | `0 / 6` (`0.0%`) | **`6 / 6` (`100.0%`)** | **`6 / 6` (`100.0%`)** |
-| `camera_render` (`256x256` Cycles studio framing & lighting) | `0 / 6` (`0.0%`) | `0 / 6` (`0.0%`) | `0 / 6` (`0.0%`) | **`6 / 6` (`100.0%`)** |
-| `asset_export` (`.obj` round trip geometry verification) | `6 / 6` (`100.0%`) | **`6 / 6` (`100.0%`)** | **`6 / 6` (`100.0%`)** | **`6 / 6` (`100.0%`)** |
-| **Total Held Out `BlenderBench 30` Score** | **`8 / 30` (`26.7%`)** | **`13 / 30` (`43.3%`)** | **`20 / 30` (`66.7%`)** | **`30 / 30` (`100.0%`)** |
+| Headless Blender `4.2.3 LTS` 3D Family | Base `unsloth/gemma-2-9b-it` (No LoRA) | `eigentiki-v3` (Pre RL) | `eigentiki-v4-blender` (Stage 4) | Stage 5 Round 1 | **`eigentiki-v5-blender` (Stage 5.5 Final)** |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `bmesh_geometry` (baked vertex extents + unit scale) | `0 / 6` (`0.0%`) | `0 / 6` (`0.0%`) | **`6 / 6` (`100.0%`)** | `2 / 6` (`33.3%`) | **`6 / 6` (`100.0%`)** |
+| `hierarchy_constraints` (collections, parenting, `TRACK_TO`) | `0 / 6` (`0.0%`) | `2 / 6` (`33.3%`) | `1 / 6` (`16.7%`) | **`6 / 6` (`100.0%`)** | **`6 / 6` (`100.0%`)** |
+| `shader_nodes` (`Noise -> ColorRamp -> Principled BSDF`) | `0 / 6` (`0.0%`) | `0 / 6` (`0.0%`) | `0 / 6` (`0.0%`) | **`6 / 6` (`100.0%`)** | **`6 / 6` (`100.0%`)** |
+| `camera_render` (`256x256` Cycles studio framing & lighting) | `0 / 6` (`0.0%`) | `0 / 6` (`0.0%`) | `0 / 6` (`0.0%`) | `0 / 6` (`0.0%`) | **`6 / 6` (`100.0%`)** |
+| `asset_export` (`.obj` round trip geometry verification) | `0 / 6` (`0.0%`) | `6 / 6` (`100.0%`) | **`6 / 6` (`100.0%`)** | **`6 / 6` (`100.0%`)** | **`6 / 6` (`100.0%`)** |
+| **Total Held Out `BlenderBench 30` Score** | **`0 / 30` (`0.0%`)** | **`8 / 30` (`26.7%`)** | **`13 / 30` (`43.3%`)** | **`20 / 30` (`66.7%`)** | **`30 / 30` (`100.0%`)** |
 
 ## Key Engineering Solutions Across Stages 4 and 5
 
@@ -65,6 +65,12 @@ modal run harbor_grpo/modal_stage5_curriculum.py
 # 4. Run Stage 5.5 30/30 5 family polish + BM25 RepoMap SWE bench Verified on Modal
 modal run harbor_grpo/modal_stage5_refinement.py
 
-# 5. Dry run the Hugging Face Jobs 2x H200 Harbor + TRL launcher
+# 5. Compare Base Gemma 2 9B (0/30) vs focustiki/eigentiki-v5-blender (30/30) across all 30 Blender 4.2 tasks on Modal
+modal run harbor_grpo/compare_base_vs_blender.py
+
+# 6. Compare Base Gemma 2 9B vs focustiki/eigentiki-v5-blender locally on a single GPU (zero extra VRAM via disable_adapter)
+python3 harbor_grpo/compare_base_vs_blender.py --local --task-id bbench_04_30_torus_studio_render --load-in-4bit
+
+# 7. Dry run the Hugging Face Jobs 2x H200 Harbor + TRL launcher
 bash harbor_grpo/launcher_hf_jobs.sh --dry-run
 ```
