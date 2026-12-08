@@ -1,0 +1,11 @@
+transformers>=4.49.0,<5.0.0
+torchvision
+peft>=0.13.0
+accelerate>=0.34.0
+safetensors>=0.4.5
+sentencepiece>=0.2.0
+protobuf>=4.25.0
+pytest>=8.0.0
+pillow>=10.0.0
+numpy>=1.26.0
+trimesh>=4.0.0

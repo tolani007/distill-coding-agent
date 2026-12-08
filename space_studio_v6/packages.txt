@@ -1,0 +1,13 @@
+wget
+xz-utils
+ca-certificates
+libxi6
+libxxf86vm1
+libxfixes3
+libxrender1
+libgl1
+libglib2.0-0
+libsm6
+libxext6
+libxkbcommon0
+libegl1

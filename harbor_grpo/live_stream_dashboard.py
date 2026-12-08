@@ -248,9 +248,10 @@ function renderChart(metrics) {
   }
   const W = 440, H = 160, pad = 26;
   const maxStep = Math.max(metrics.length, 2);
+  const ceilR = Math.max(1.1, ...metrics.map(m => Number(m.mean_reward || 0) * 1.05));
   const ptsR = metrics.map((m, i) => {
     const x = pad + (i / (maxStep - 1)) * (W - pad * 2);
-    const y = H - pad - Math.min(1.1, Math.max(0, m.mean_reward)) / 1.1 * (H - pad * 2);
+    const y = H - pad - Math.min(ceilR, Math.max(0, m.mean_reward)) / ceilR * (H - pad * 2);
     return `${x.toFixed(1)},${y.toFixed(1)}`;
   }).join(' ');
   const ptsP = metrics.map((m, i) => {
