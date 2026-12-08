@@ -1,0 +1,23 @@
+FROM ubuntu:22.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONDONTWRITEBYTECODE=1 \
+    BLENDER_VERSION=4.2.3 \
+    BLENDER_MAJOR=4.2
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl git python3 python3-pip xz-utils \
+    libx11-6 libxi6 libxfixes3 libxrender1 libxxf86vm1 \
+    libgl1 libegl1 libgomp1 libsm6 libxkbcommon0 \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN curl -fsSL "https://download.blender.org/release/Blender${BLENDER_MAJOR}/blender-${BLENDER_VERSION}-linux-x64.tar.xz" \
+    -o /tmp/blender.tar.xz \
+    && mkdir -p /opt/blender \
+    && tar -xJf /tmp/blender.tar.xz --strip-components=1 -C /opt/blender \
+    && ln -sf /opt/blender/blender /usr/local/bin/blender \
+    && rm -f /tmp/blender.tar.xz
+
+RUN pip3 install --no-cache-dir pytest numpy Pillow trimesh
+
+WORKDIR /workspace

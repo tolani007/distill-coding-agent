@@ -20,3 +20,4 @@ trackio/
 *.parquet
 eval_*.json
 sweep_log.json
+harbor_grpo/bundles/

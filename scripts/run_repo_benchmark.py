@@ -13,6 +13,8 @@ import json
 import os
 import posixpath
 import re
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -104,7 +106,7 @@ _SHIM_DIR: Path | None = None
 
 
 def ensure_python_shims() -> str:
-    """Ensure bash tool calls invoking python, python3, or pytest always use sys.executable."""
+    """Ensure bash tool calls invoking python, python3, pytest, or blender always use safe headless shims."""
     global _SHIM_DIR
     if _SHIM_DIR is not None and _SHIM_DIR.exists():
         return str(_SHIM_DIR)
@@ -119,8 +121,57 @@ def ensure_python_shims() -> str:
     if not pt.exists():
         pt.write_text(f'#!/bin/sh\nexec "{sys.executable}" -B -m pytest -p no:cacheprovider "$@"\n', encoding="utf-8")
         pt.chmod(0o755)
+    real_blender = "/opt/blender/blender" if Path("/opt/blender/blender").exists() else shutil.which("blender")
+    if real_blender and Path(real_blender).resolve() != (shim_dir / "blender").resolve():
+        bl = shim_dir / "blender"
+        if not bl.exists():
+            bl.write_text(f'#!/bin/sh\nexec "{real_blender}" --background -noaudio -t 2 "$@"\n', encoding="utf-8")
+            bl.chmod(0o755)
+        os.environ["BLENDER_BIN"] = str(bl)
     _SHIM_DIR = shim_dir
     return str(shim_dir)
+
+
+def _run_bounded_process_group(
+    cmd_or_args: str | list[str],
+    cwd: Path,
+    env: dict[str, str],
+    timeout: int,
+    shell: bool = False,
+) -> tuple[int, str]:
+    """Run a command in its own process group with file-backed output so timed-out grandchildren never hang pipes."""
+    with tempfile.TemporaryFile(mode="w+b") as out_fp:
+        proc = subprocess.Popen(
+            cmd_or_args,
+            shell=shell,
+            cwd=str(cwd),
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=out_fp,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        try:
+            rc = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.kill()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
+            raise
+        finally:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        out_fp.seek(0)
+        raw_bytes = out_fp.read(65536)
+        return rc, raw_bytes.decode("utf-8", errors="replace").strip()
 
 
 def run_authoritative_pytest(task: dict, workdir: Path, timeout: int = 15) -> tuple[bool, str]:
@@ -137,16 +188,14 @@ def run_authoritative_pytest(task: dict, workdir: Path, timeout: int = 15) -> tu
         "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
     }
     try:
-        proc = subprocess.run(
+        rc, out = _run_bounded_process_group(
             [sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider"],
-            cwd=str(workdir),
+            cwd=workdir,
             env=env,
-            capture_output=True,
-            text=True,
             timeout=timeout,
+            shell=False,
         )
-        out = (proc.stdout + "\n" + proc.stderr).strip()
-        return proc.returncode == 0, out[-2000:]
+        return rc == 0, out[-2000:]
     except subprocess.TimeoutExpired:
         return False, f"Error: pytest timed out after {timeout} seconds."
 
@@ -723,19 +772,16 @@ def execute_tool(call: dict, workdir: Path, cmd_timeout: int = 10) -> tuple[str,
                 "PYTHONDONTWRITEBYTECODE": "1",
                 "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
             }
-            proc = subprocess.run(
+            rc, combined = _run_bounded_process_group(
                 cmd,
-                shell=True,
-                cwd=str(workdir),
+                cwd=workdir,
                 env=env,
-                capture_output=True,
-                text=True,
                 timeout=cmd_timeout,
+                shell=True,
             )
-            combined = (proc.stdout + ("\n" + proc.stderr if proc.stderr else "")).strip()
             if not combined:
-                combined = f"(exit code {proc.returncode})"
-            return combined[:3500], proc.returncode != 0
+                combined = f"(exit code {rc})"
+            return combined[:3500], rc != 0
 
         return f"Error: unknown tool '{name}'. Use bash, read, write, or edit.", True
     except subprocess.TimeoutExpired:
@@ -891,7 +937,8 @@ def run_agent_on_suite(
                     cname, cargs, _ = unwrap_tool_call(call)
                     arg_preview = (cargs or {}).get("command") or (cargs or {}).get("path") or ""
                     call_summaries.append(f"{cname}({str(arg_preview)[:40]})")
-                    out_txt, had_err = execute_tool(call, workdir)
+                    step_timeout = 45 if task.get("domain") == "blender_bpy" else 10
+                    out_txt, had_err = execute_tool(call, workdir, cmd_timeout=step_timeout)
                     outputs.append(out_txt)
                     if had_err:
                         step_error = True
@@ -934,7 +981,8 @@ def run_agent_on_suite(
 
                 messages.append({"role": "tool", "content": "\n---\n".join(outputs)})
 
-            passed, pytest_out = run_authoritative_pytest(task, workdir)
+            auth_timeout = 60 if task.get("domain") == "blender_bpy" else 15
+            passed, pytest_out = run_authoritative_pytest(task, workdir, timeout=auth_timeout)
             if passed:
                 resolved_count += 1
                 turns_on_resolved.append(turns_used)
@@ -970,10 +1018,11 @@ def verify_suite(tasks_path: Path) -> None:
     patched_passes = 0
 
     for t in tasks:
+        ver_timeout = 60 if t.get("domain") == "blender_bpy" else 15
         with tempfile.TemporaryDirectory(prefix=f"verify_{t['task_id']}_") as tmp:
             workdir = Path(tmp)
             materialize_repo(t, workdir)
-            ok_before, out_before = run_authoritative_pytest(t, workdir)
+            ok_before, out_before = run_authoritative_pytest(t, workdir, timeout=ver_timeout)
             if ok_before:
                 print(f"ERROR: {t['task_id']} passed BEFORE applying fix!")
                 initial_passes += 1
@@ -982,7 +1031,7 @@ def verify_suite(tasks_path: Path) -> None:
                 target = safe_resolve(workdir, rel)
                 target.write_text(fixed_content, encoding="utf-8")
 
-            ok_after, out_after = run_authoritative_pytest(t, workdir)
+            ok_after, out_after = run_authoritative_pytest(t, workdir, timeout=ver_timeout)
             if not ok_after:
                 print(f"ERROR: {t['task_id']} FAILED after applying gold_patch:\n{out_after}")
             else:

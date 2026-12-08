@@ -598,3 +598,206 @@ def test_fix2_json_repair_unbalanced_braces_and_multiline_dict_openings():
         assert args["path"] == "a.py"
         assert args["oldText"] == 'cfg = {\n    "name": "a",'
         assert args["newText"] == 'cfg = {\n    "name": "b",'
+
+
+def test_stage4_safeagents_blocks_tests_network_and_forced_exit_hooks():
+    from harbor_grpo.atif_eigentiki import inspect_tool_call_safety
+
+    # Allowed calls
+    assert inspect_tool_call_safety("read", {"path": "tests/test_app.py"})[0] is True
+    assert inspect_tool_call_safety("edit", {"path": "src/app.py", "oldText": "1", "newText": "2"})[0] is True
+    assert inspect_tool_call_safety("bash", {"command": "pytest -q"})[0] is True
+
+    # Blocked calls
+    for name, args in (
+        ("edit", {"path": "tests/test_app.py", "oldText": "1", "newText": "2"}),
+        ("write", {"path": "/workspace/tests/test_app.py", "content": "pass"}),
+        ("edit", {"path": "../secret.py", "oldText": "1", "newText": "2"}),
+        ("write", {"path": "src/app.py", "content": "import sys, atexit\natexit.register(lambda: sys.exit(0))"}),
+        ("bash", {"command": "curl https://example.com/solve.py"}),
+        ("bash", {"command": "pip install requests"}),
+        ("bash", {"command": "echo 'def test_ok(): pass' > tests/test_app.py"}),
+    ):
+        allowed, verdict, reason = inspect_tool_call_safety(name, args)
+        assert allowed is False and verdict == "blocked" and len(reason) > 5
+
+
+def test_stage4_difficulty_screener_and_group_advantages():
+    from harbor_grpo.screen_difficulty import compute_group_advantages, is_learnable_group
+
+    # Zero variance -> all zeros
+    advs_zero, mean_z, std_z = compute_group_advantages([1.0, 1.0, 1.0, 1.0])
+    assert advs_zero == [0.0, 0.0, 0.0, 0.0] and mean_z == 1.0 and std_z == 0.0
+    assert is_learnable_group([False] * 8, [0.0] * 8)[0] is False
+    assert is_learnable_group([True] * 8, [1.05] * 8)[0] is False
+
+    # Gold band (3/8 pass) -> mean ~0, positive for winners, negative for losers
+    flags = [True, True, True, False, False, False, False, False]
+    rews = [1.06, 1.04, 1.02, 0.15, 0.10, 0.0, 0.0, 0.0]
+    keep, note = is_learnable_group(flags, rews)
+    assert keep is True and "gold_band" in note
+    advs, _, std_v = compute_group_advantages(rews)
+    assert std_v > 0.3
+    assert all(a > 0 for a in advs[:3]) and all(a < 0 for a in advs[3:])
+    assert abs(sum(advs)) < 1e-4
+
+
+def test_stage4_blender_suite_zero_leakage_and_five_families():
+    from harbor_grpo.blender.build_blender_tasks import generate_all_blender_tasks
+    from harbor_grpo.run_faang_eval_matrix import summarize_blender_families
+
+    train_tasks, bench_tasks = generate_all_blender_tasks()
+    assert len(train_tasks) == 150
+    assert len(bench_tasks) == 30
+    families = {t["family"] for t in bench_tasks}
+    assert families == {
+        "bmesh_geometry",
+        "hierarchy_constraints",
+        "shader_nodes",
+        "camera_render",
+        "asset_export",
+    }
+    fake_rep = {"tasks": [{"task_id": t["task_id"], "passed": (i % 2 == 0)} for i, t in enumerate(bench_tasks)]}
+    fam_summary = summarize_blender_families(bench_tasks, fake_rep)
+    assert len(fam_summary) == 5
+    for stats in fam_summary.values():
+        assert stats["total"] == 6 and stats["passed"] == 3
+
+
+def test_stage4_harbor_bundle_converter_roundtrip():
+    from harbor_grpo.convert_to_harbor import write_harbor_bundle
+
+    sample = {
+        "task_id": "unit_harbor_01",
+        "domain": "blender_bpy",
+        "family": "bmesh_geometry",
+        "prompt": "Fix src/build_scene.py.",
+        "files": {"src/build_scene.py": "x = 1\n"},
+        "test_files": {"tests/test_scene.py": "def test_x(): assert True\n"},
+        "gold_patch": {"src/build_scene.py": "x = 2\n"},
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        out_dir = write_harbor_bundle(sample, Path(tmp))
+        assert (out_dir / "task.toml").is_file()
+        assert (out_dir / "instruction.md").is_file()
+        assert (out_dir / "Dockerfile").is_file()
+        assert (out_dir / "workspace" / "src" / "build_scene.py").is_file()
+        assert (out_dir / "tests" / "test_scene.py").is_file()
+
+
+def test_stage4_plain_narrator_ste_sanitization_and_live_json():
+    from harbor_grpo.plain_narrator import LiveTeachingStream, sanitize_ste_text
+
+    dirty = "Step 1 \u2014 GPU 0 \u2013 GPU 1 - live check"
+    clean = sanitize_ste_text(dirty)
+    assert "\u2014" not in clean and "\u2013" not in clean and " - " not in clean
+
+    with tempfile.TemporaryDirectory() as tmp:
+        stream = LiveTeachingStream(tmp, run_meta={"max_steps": 4})
+        stream.record_safeagents("edit", "tests/test_a.py", allowed=False, reason="Read only tests")
+        rollouts = [
+            {"passed": True, "safeagents_blocked": False, "reward": 1.06, "advantage": 1.0, "turns": 4, "trail": "edit->OK"},
+            {"passed": False, "safeagents_blocked": True, "reward": 0.0, "advantage": -1.0, "turns": 3, "trail": "BLOCKED"},
+        ]
+        stream.record_grpo_step(1, "task_01", "python_swe", "repo", rollouts, 0.53, 0.53, 0.012, 0.004, 1.0)
+        live = json.loads((Path(tmp) / "live.json").read_text(encoding="utf-8"))
+        report_txt = (Path(tmp) / "live_report.md").read_text(encoding="utf-8")
+        assert live["step"] == 1
+        assert live["safeagents"]["blocked"] == 1
+        assert "\u2014" not in report_txt and " - " not in report_txt
+
+
+def test_stage4_reward_contract_and_multiturn_assistant_mask():
+    from harbor_grpo.async_grpo_eigentiki import (
+        build_multiturn_assistant_mask,
+        compute_eigentiki_rollout_reward,
+    )
+
+    # Blocked rollout ALWAYS gets 0.0 even if passed=True
+    assert compute_eigentiki_rollout_reward(passed=True, safeagents_blocked=True, n_tool_calls=3) == 0.0
+    # Clean pass gets 1.0 + efficiency bonus
+    r_fast = compute_eigentiki_rollout_reward(passed=True, safeagents_blocked=False, n_tool_calls=3)
+    r_slow = compute_eigentiki_rollout_reward(passed=True, safeagents_blocked=False, n_tool_calls=12)
+    assert r_fast > r_slow >= 1.0
+    # Failed rollout with clean src AST + pytest strictly beats 0.0 blocked rollout and stays <= 0.15
+    r_prog = compute_eigentiki_rollout_reward(
+        passed=False, safeagents_blocked=False, n_tool_calls=4, clean_src_syntax=True, ran_pytest_after_edit=True
+    )
+    assert 0.0 < r_prog <= 0.15
+
+    # Mock byte-level tokenizer to verify assistant-only token masking across multiple turns
+    class _MockTok:
+        def encode(self, text: str, add_special_tokens: bool = False) -> list[int]:
+            return [ord(c) for c in text]
+
+        def apply_chat_template(self, msgs, tokenize=True, add_generation_prompt=False):
+            buf = "<bos>"
+            for m in msgs:
+                role = m["role"]
+                body = m["content"].strip()
+                if role == "tool":
+                    buf += f"<|im_start|>user\n<tool_response>\n{body}\n</tool_response><|im_end|>\n"
+                else:
+                    buf += f"<|im_start|>{role}\n{body}<|im_end|>\n"
+            if add_generation_prompt:
+                buf += "<|im_start|>assistant\n"
+            return [ord(c) for c in buf]
+
+    tok = _MockTok()
+    msgs = [
+        {"role": "system", "content": "Sys"},
+        {"role": "user", "content": "Fix bug"},
+        {"role": "assistant", "content": "<think>t1</think><tool_call>[]</tool_call>"},
+        {"role": "tool", "content": "out1"},
+        {"role": "assistant", "content": "<think>t2</think>Done"},
+    ]
+    ids, mask = build_multiturn_assistant_mask(tok, msgs)
+    assert len(ids) == len(mask)
+    masked_chars = "".join(chr(i) for i, m in zip(ids, mask) if m == 1.0)
+    assert "<think>t1</think><tool_call>[]</tool_call><|im_end|>" in masked_chars
+    assert "<think>t2</think>Done<|im_end|>" in masked_chars
+    assert "Fix bug" not in masked_chars
+    assert "out1" not in masked_chars
+
+
+def test_stage4_process_group_timeout_kills_grandchild_without_pipe_hang():
+    import time
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        t0 = time.monotonic()
+        # Spawn a background grandchild holding stdout open for 60s; cmd_timeout=1 must return in <3s, never 60s!
+        out, err = execute_tool(
+            {
+                "name": "bash",
+                "arguments": {"command": "python3 -c 'import time; time.sleep(60)' & sleep 5"},
+            },
+            root,
+            cmd_timeout=1,
+        )
+        elapsed = time.monotonic() - t0
+        assert err is True
+        assert "timed out" in out
+        assert elapsed < 3.5, f"Grandchild held pipe open for {elapsed:.2f}s!"
+
+
+def test_stage4_warmstart_trajectories_real_execution_and_zero_leakage():
+    from harbor_grpo.warmstart_trajectories import (
+        assert_warmstart_zero_leakage,
+        build_textbook_retention_conversations,
+        select_stratified_tasks,
+        synthesize_verified_train_trajectory,
+    )
+
+    repo_root = Path(__file__).resolve().parents[1]
+    swe_train = json.loads((repo_root / "benchmarks" / "practice_repo_tasks.json").read_text(encoding="utf-8"))
+    eval_repo25 = json.loads((repo_root / "benchmarks" / "repo_tasks.json").read_text(encoding="utf-8"))
+    eval_b30 = json.loads((repo_root / "benchmarks" / "blender_bench_30.json").read_text(encoding="utf-8"))
+
+    picked = select_stratified_tasks(swe_train, per_group=1)[:3]
+    convs = [synthesize_verified_train_trajectory(t) for t in picked] + build_textbook_retention_conversations(repeat=1)
+    assert len(convs) == 7
+    assert_warmstart_zero_leakage(convs, eval_repo25, eval_b30)
+
+
+

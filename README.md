@@ -1,53 +1,77 @@
-# distill-coding-agent (Stage 2: Cross-Tokenizer Distillation)
+# distill-coding-agent (Stages 2 to 4: Distillation, Fair Harness, and Multi GPU AsyncGRPO)
 
-I built this repository as **Stage 2** of my open-source coding agent training series. In Stage 1 ([sft-coding-agent](https://github.com/tolani007/sft-coding-agent)), I trained **`focustiki/eigentiki`** (`Gemma 2 9B`) with Supervised Fine-Tuning (SFT) and exact `-100` completion-only loss masking on `6,238` multi-turn coding traces (`0.4379` eval loss, `65.24%` HumanEval `pass@1` with `0.0%` skill loss).
+I built this repository to train **`eigentiki`** (`Gemma 2 9B`) from a supervised base checkpoint into a multi turn software engineering and headless 3D Blender `4.2.3 LTS` (`bpy`) coding agent.
 
-In **Stage 2**, I transfer long-horizon repository bug-fixing instincts and competitive Python coding skills from **`cocoa-org/Mocha-Coder-32B`** (`62.6%` SWE-bench Verified, `Qwen2ForCausalLM` 32B) into **`focustiki/eigentiki`** (`Gemma 2 9B`) using **General Online Logit Distillation (`GOLDTrainer`)** in Hugging Face TRL.
+In Stage 1 ([sft-coding-agent](https://github.com/tolani007/sft-coding-agent)), I trained **`focustiki/eigentiki`** on `6,238` multi turn coding traces (`0 / 25` multi file repo bug repair, `107 / 164` = `65.24%` HumanEval `pass@1`). Across Stages 2, 2.5, 3, and 4 in this repository, I added cross tokenizer distillation, a strict read only `tests/` coding harness, and two GPU asynchronous Group Relative Policy Optimization (`AsyncGRPO`) with `vLLM` runtime multi LoRA hot swapping, `safeagents` tool safety checks, headless Blender `4.2.3 LTS` verification, and exact QR SVD LoRA task vector merging.
 
-## Key Engineering Solutions in Stage 2
+## Live Visual Teaching Dashboard and Published Checkpoints
 
-1. **Cross-Tokenizer Hybrid ULD Distillation (`GOLDTrainer`):**
-   `Mocha-Coder-32B` uses the Qwen 2.5 tokenizer (`152,064` tokens), while `focustiki/eigentiki` uses Gemma 2 (`256,000` tokens). Standard `GKDTrainer` fails across mismatched vocabularies. I use TRL's `GOLDTrainer` (`use_uld_loss=True`, `uld_use_hybrid_loss=True`, `packing=False`) to align UTF-8 character spans across Qwen and Gemma tokenizers, combining Jensen-Shannon Divergence on shared tokens with Universal Logit Distillation on split tokens.
-2. **Decision-Step Prefix Unrolling (`scripts/build_distill_dataset.py`):**
-   Passing raw multi-turn `messages` directly into `GOLDTrainer` slices `assistant_indices[-1]` and silently drops all intermediate `<tool_call>` turns. My dataset builder unrolls multi-turn traces into explicit `(prompt, completion)` decision steps at every tool call and post-error recovery turn.
-3. **Leak-Checked 80/20 Task Blend (`focustiki/distill-coding-agent-mix`):**
-   I blend **80% long-horizon multi-turn agent decision steps** (`4,800` train / `480` eval) with **20% single-turn Python coding problems** (`1,200` train / `120` eval, filtered for zero overlap against all 164 HumanEval problems and all 25 repo benchmark tasks).
-4. **Dual Scoreboard (`notebooks/eval_stage2.ipynb`):**
-   Single-turn HumanEval alone cannot measure multi-turn repository skills. I evaluate Base Gemma 2, Stage 1 `focustiki/eigentiki`, and Stage 2 `focustiki/eigentiki-v2` on **both** a **25-task Multi-Turn Python Repo Bug-Fix Benchmark** (up to 10 real `bash`, `read`, `write`, and `edit` turns verified by `pytest`) and full **164-problem HumanEval (`pass@1`)**.
-
-## Project Links
-
-* **Stage 2 Distilled Model:** https://huggingface.co/focustiki/eigentiki-v2
+* **Live Visual Teaching Stream (Modal):** https://tolani007--eigentiki-v4-live-stream-dashboard.us-east.modal.run
+* **Stage 4 SWE Specialist (`eigentiki-v4-pi`):** https://huggingface.co/focustiki/eigentiki-v4-pi
+* **Stage 4 SWE + Headless Blender 4.2 Agent (`eigentiki-v4-blender`):** https://huggingface.co/focustiki/eigentiki-v4-blender
+* **Stage 3 Single Turn Patch GRPO (`eigentiki-v3`):** https://huggingface.co/focustiki/eigentiki-v3
+* **Stage 2.5 Execution Verified Distill (`eigentiki-v2`):** https://huggingface.co/focustiki/eigentiki-v2
 * **Stage 2 Distillation Dataset:** https://huggingface.co/datasets/focustiki/distill-coding-agent-mix
-* **Stage 1 SFT Model:** https://huggingface.co/focustiki/eigentiki
-* **Stage 1 Repository:** https://github.com/tolani007/sft-coding-agent
+* **Stage 1 SFT Checkpoint (`eigentiki`):** https://huggingface.co/focustiki/eigentiki
+
+## How Stage 4 Works in Plain English
+
+1. **Fair Read Only Test Harness (`scripts/run_repo_benchmark.py` and `harbor_grpo/atif_eigentiki.py`):**
+   I lock every `tests/` folder as read only and run `safeagents` checks before any tool runs. If the agent tries to edit a test file, exit early, or call the internet, my harness blocks the tool call and assigns `0.0` reward. I also include the clean file list in the initial prompt and repair minor JSON quote or regex backslash slips automatically.
+2. **Two GPU `vLLM` + `PyTorch` `AsyncGRPO` Split (`harbor_grpo/modal_async_grpo.py` and `harbor_grpo/vllm_lora_worker.py`):**
+   I run two `80 GB` to `141 GB` data center GPUs (`H100` / `H200`) inside one `16` vCPU container. Physical GPU 0 runs `vLLM 0.23.0` with `PunicaWrapperGPU` multi LoRA CUDA graphs (`541+ tok/s`) to sample `8` multi turn coding rollouts per task in parallel. Physical GPU 1 computes token masked clipped GRPO updates (`clip_eps=0.20`, `beta_kl=0.03` anchored to `focustiki/eigentiki-v3`) on assistant `<think>` and `<tool_call>` tokens only, then hot swaps fresh LoRA weights straight into GPU 0 through `/dev/shm` in under `0.25` seconds.
+3. **Difficulty Variance Screening (`harbor_grpo/screen_difficulty.py`):**
+   Following `UltraTerminal`, I keep rollout groups in the `1/8` to `7/8` pass band where some attempts pass and some fail. That gives every gradient update clear winners and clear losers instead of zero variance `0/8` or `8/8` noise.
+4. **Headless Blender `4.2.3 LTS` (`bpy`) 3D Engineering (`harbor_grpo/blender/`):**
+   I built `150` training tasks (`benchmarks/blender_train_tasks.json`) and `30` zero leakage held out evaluation tasks (`benchmarks/blender_bench_30.json`) across five 3D families: `bmesh_geometry`, `hierarchy_constraints`, `shader_nodes`, `camera_render`, and `asset_export`. Every rollout runs real headless `blender --background -noaudio -t 2` and streams live `256x256` Cycles PNG renders to the visual dashboard.
+5. **Exact QR Factored Rank 32 SVD Task Vector Merging (`harbor_grpo/svd_lora_merge_eval.py`):**
+   I combine complementary `r=32, alpha=64` `AsyncGRPO` adapters in `float32` using exact `[96, 96]` QR factored Eckart Young SVD (`Model Soups` / `Task Arithmetic`) and select the Pareto optimal checkpoints on GPU.
+
+## Full Stage 1 to Stage 4 Verified Benchmark Progression
+
+| Model / Checkpoint | Strict 25 Repo Suite (Read Only `tests/`) | SWE Dev (`10` Repos) | `BlenderBench 30` (Blender `4.2.3 LTS`) | Valid Tool JSON | HumanEval `pass@1` (`164`) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `focustiki/eigentiki` (Stage 1 SFT) | `0 / 25` (`0.0%`) | N/A | N/A | `73.1%` | `107 / 164` (`65.24%`) |
+| `focustiki/eigentiki-v2` (Stage 2.5 Verified Distill) | `3 / 25` (non readonly) | `8 / 10` (non readonly) | N/A | `93.5%` | `111 / 164` (`67.68%`) |
+| `focustiki/eigentiki-v3` (Stage 3, Pre R1 Guard) | `4 / 25` (non readonly) | N/A | N/A | `88.5%` | `112 / 164` (`68.29%`) |
+| `focustiki/eigentiki-v3` (Strict R1 Read Only Baseline) | `2 / 25` (`8.0%`) | `6 / 10` (`60.0%`) | `8 / 30` (`26.7%`, `bmesh 0/6`) | `100.0%` | `112 / 164` (`68.29%`) |
+| Stage 4.5 Warmstart + `AsyncGRPO` (`24` Steps, 5 3D Families) | `0 / 25` (`0.0%`) | N/A | `12 / 30` (`40.0%`, **`hierarchy 6/6`**) | `95.4%` | `104 / 164` (`63.41%`) |
+| QR SVD 3 Way Ablation (`0.20*v3 + 0.45*r1_bl + 0.35*s45_bl`) | **`4 / 25` (`16.0%`)** | N/A | `10 / 30` (`33.3%`, 3 families) | `98.5%` | `105 / 164` (`64.02%`) |
+| **`focustiki/eigentiki-v4-pi`** (`svd_50v3_50r1pi`, Published) | **`3 / 25` (`12.0%`, `+50%` rel)** | **`9 / 10` (`90.0%`)** | SWE Specialist | **`100.0%`** | `106 / 164` (`64.63%`) |
+| **`focustiki/eigentiki-v4-blender`** (`r1_pure_grpo_blender`, Published) | **`3 / 25` (`12.0%`, `+50%` rel)** | N/A | **`13 / 30` (`43.3%`)** / `12 / 30` greedy (**`bmesh 6/6`**, **`export 6/6`**) | `98.2%` | **`108 / 164` (`65.85%`)** |
 
 ## Repository Layout
 
-* `configs/stage2_gold.yaml`: Student, teacher, LoRA, Hybrid ULD, and 3-run sweep settings.
-* `scripts/build_distill_dataset.py`: Unrolls multi-turn agent steps, filters 20% Python tasks for zero benchmark leakage, and uploads Parquet splits to Hugging Face Hub.
-* `scripts/verify_alignment.py`: Verifies student and teacher chat rendering, byte-span alignment, and vocabulary overlap on CPU before GPU runs.
-* `scripts/train_gold.py`: Standalone CLI script for Off-Policy (`lmbda=0.0`), Hybrid (`lmbda=0.5`), and On-Policy (`lmbda=1.0`) `GOLDTrainer` runs.
-* `scripts/run_repo_benchmark.py`: Sandboxed multi-turn `pytest` repository evaluator (`bash`, `read`, `write`, `edit`).
-* `benchmarks/repo_tasks.json`: 25 self-contained multi-file Python bug-fixing repositories with `pytest` test suites.
-* `notebooks/stage2_distillation.ipynb`: One-click Google Colab Pro G4 (95 GB VRAM) 3-run distillation sweep and Hub upload.
-* `notebooks/eval_stage2.ipynb`: 3-way Dual Benchmark comparing Base Gemma 2, Stage 1 `eigentiki`, and Stage 2 `eigentiki-v2`.
+* `scripts/run_repo_benchmark.py`: Sandboxed multi turn `pytest` and headless Blender `4.2.3 LTS` tool runner (`bash`, `read`, `write`, `edit`) with read only `tests/` protection, two pass JSON repair, `temperature=0.4` loop breaker, and process group timeout cleanup.
+* `harbor_grpo/atif_eigentiki.py`: `safeagents` tool safety filter and `atif-scan` ATIF trajectory audit plugin.
+* `harbor_grpo/blender/Dockerfile.blender` & `harbor_grpo/blender/build_blender_tasks.py`: Reproducible headless Blender `4.2.3 LTS` container spec and zero leakage generator for `150` 3D training tasks plus `BlenderBench 30`.
+* `harbor_grpo/convert_to_harbor.py`: Converts all `310` SWE and Blender tasks into `Harbor` (`task.toml`, `instruction.md`, `Dockerfile`, `workspace/`, `tests/`) bundles.
+* `harbor_grpo/screen_difficulty.py`: `UltraTerminal` group pass rate screener (`1/8` to `7/8`) and group normalized advantage computation.
+* `harbor_grpo/vllm_lora_worker.py`: Dedicated GPU 0 `vLLM` (`PunicaWrapperGPU`) multi LoRA HTTP rollout worker with `/dev/shm` zero downtime adapter hot swapping.
+* `harbor_grpo/modal_async_grpo.py`: Two GPU (`2x H100` / `2x H200`) live streamed `AsyncGRPO` trainer on Modal.
+* `harbor_grpo/async_grpo_eigentiki.py` & `harbor_grpo/launcher_hf_jobs.sh`: Official Hugging Face `TRL` `HarnessAsyncGRPOTrainer` + `openenv harbor serve` + `hf jobs run --flavor h200x2` launcher.
+* `harbor_grpo/warmstart_trajectories.py`: Zero leakage train split trajectory builder for 5 family 3D warmstart experiments.
+* `harbor_grpo/svd_lora_merge_eval.py`: Exact `[96, 96]` QR factored rank 32 SVD LoRA task vector merger and `vLLM` Pareto selector.
+* `harbor_grpo/plain_narrator.py` & `harbor_grpo/live_stream_dashboard.py`: ASD STE100 plain English live narrator and deployed Modal visual teaching dashboard.
+* `harbor_grpo/run_faang_eval_matrix.py`: Continuous batching `vLLM` evaluator across `Strict 25 Repo`, `SWE Dev 10`, `BlenderBench 30`, and `HumanEval (164)`.
+* `notebooks/stage2_distillation.ipynb`, `notebooks/stage3_grpo_rl.ipynb`, `notebooks/eval_stage2.ipynb`: T4 ready Colab notebooks covering Stage 2.5 distillation, Stage 3 patch GRPO, and SHA tracked evaluation (including `eigentiki-v4-pi` and `eigentiki-v4-blender`).
+* `tests/test_stage2_pipeline.py`: `26` unit and acceptance tests covering dataset zero leakage, R1 fair harness guards, `safeagents`, `Harbor` bundle export, process group timeout safety, assistant token masking, and ASD STE100 plain text sanitization.
 
-## Stage 2 Round 1 Verified Benchmark Results (`512` Token Baseline)
+## Quick Verification and Launch Commands
 
-| Model | Multi Turn Repo Bug Repair (`25` Repos, `pytest`) | Tool JSON Valid Rate | Error Recovery Rate | HumanEval `pass@1` (`164` Problems) |
-|---|---|---|---|---|
-| `focustiki/eigentiki-v2` (Stage 2 Round 1) | **`4.0%`** (`1 / 25`) | **`93.45%`** | **`72.00%`** | **`67.07%`** (`110 / 164`) |
-| `focustiki/eigentiki` (Stage 1 SFT) | `0.0%` (`0 / 25`) | `73.14%` | `49.54%` | `65.24%` (`107 / 164`) |
-| `unsloth/gemma-2-9b-it-bnb-4bit` (Base) | `0.0%` (`0 / 25`) | `100.0%` | `78.63%` | `65.24%` (`107 / 164`) |
+```bash
+# 1. Run all 26 unit and acceptance tests locally
+python3 -m pytest -v
 
-## Upgraded Stage 2.5 and Stage 3 GRPO Notebooks (`15` GiB T4 Ready)
+# 2. Verify all 25 held out SWE repositories (0/25 buggy -> 25/25 gold patched)
+python3 scripts/run_repo_benchmark.py --verify-suite
 
-1. **`notebooks/stage2_distillation.ipynb` (Stage 2.5 Execution Verified Distillation):**
-   * Archives Round 1 weights under `sweep_checkpoints/round1_winner/`.
-   * Runs `Qwen2.5-Coder-14B-Instruct` inside `120` leak free practice bug sandboxes (`benchmarks/practice_repo_tasks.json`) and keeps **only** trajectories where `pytest` passes (`0 failed`), paired with `200+` on policy student mistake recoveries.
-   * Trains at `max_seq_len=6144` and `max_completion_length=1536`, logs diagnostics with `Trackio` (`focustiki/eigentiki-trackio`), and picks the winner on `10` held out dev bug repos (`benchmarks/dev_repo_tasks.json`).
-2. **`notebooks/stage3_grpo_rl.ipynb` (Stage 3 Outcome RL with `TRL` `GRPOTrainer`):**
-   * Samples `4` candidate patches per broken repo from `focustiki/eigentiki-v2`, scores each in a live `pytest` sandbox (`+1.0` unit tests pass, `+0.25` clean AST valid edit, `-0.5` invalid JSON), and publishes `focustiki/eigentiki-v3`.
-3. **`notebooks/eval_stage2.ipynb` (`15` Turns, `1,536` Output Tokens, SHA Tracked Reports):**
-   * Evaluates all published models on the `25` held out repo bug suite and `164` problem HumanEval, saving collision free `eval_r2_*.json` reports.
+# 3. Run the 2 GPU live streamed AsyncGRPO pipeline on Modal
+modal run harbor_grpo/modal_async_grpo.py
+
+# 4. Run QR SVD LoRA task vector merging and Pareto checkpoint selection on Modal
+modal run harbor_grpo/svd_lora_merge_eval.py
+
+# 5. Dry run the Hugging Face Jobs 2x H200 Harbor + TRL launcher
+bash harbor_grpo/launcher_hf_jobs.sh --dry-run
+```
