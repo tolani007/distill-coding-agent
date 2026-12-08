@@ -4,8 +4,9 @@ I built this repository to train **`eigentiki`** (`Gemma 2 9B`) from a supervise
 1. **`focustiki/eigentiki-v4-pi`:** My large repository Python SWE specialist (**`12.50%` = `2 / 16` on gold verified containerized `princeton-nlp/SWE-bench_Verified`**, **`2.0x`** `eigentiki-v3`, `98.9%` valid tool JSON; **`9 / 10` = `90.0%` on Strict SWE Dev**; **`3 / 25` = `12.0%` on Strict 25 Repo** with `100.0%` valid tool JSON).
 2. **`focustiki/eigentiki-v5-blender`:** My five family headless Blender `4.2.3 LTS` (`bpy`) 3D and modular Python SWE agent (**`30 / 30` = `100.0%` across all five 3D families on held out `BlenderBench 30`**, **`4 / 25` = `16.0%` on Strict 25 Repo** (`2.0x` strict `eigentiki-v3`), and **`107 / 164` = `65.24%` on HumanEval**, with **`100.0%` valid tool JSON** across all three suites).
 
-## Live Visual Teaching Dashboard and Published Checkpoints
+## Live Visual Teaching Dashboard, Interactive ZeroGPU Studio, and Published Checkpoints
 
+* **Interactive ZeroGPU 3D Blender + SWE Browser Studio:** https://huggingface.co/spaces/focustiki/eigentiki-v5-studio
 * **Live Visual Teaching Stream (Modal):** https://tolani007--eigentiki-v4-live-stream-dashboard.us-east.modal.run
 * **Stage 5 Five Family Blender 4.2 + SWE Agent (`eigentiki-v5-blender`):** https://huggingface.co/focustiki/eigentiki-v5-blender
 * **Stage 4 SWE Specialist Evaluated on `SWE bench Verified` (`eigentiki-v4-pi`):** https://huggingface.co/focustiki/eigentiki-v4-pi
