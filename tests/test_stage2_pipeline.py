@@ -800,4 +800,154 @@ def test_stage4_warmstart_trajectories_real_execution_and_zero_leakage():
     assert_warmstart_zero_leakage(convs, eval_repo25, eval_b30)
 
 
+def test_stage5_read_line_range_and_large_file_truncation_hint():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        small = root / "small.py"
+        small.write_text("a = 1\nb = 2\n", encoding="utf-8")
+        out_s, err_s = execute_tool({"name": "read", "arguments": {"path": "small.py"}}, root)
+        assert err_s is False and out_s == "a = 1\nb = 2\n"
+
+        big_lines = [f"line_{idx:04d} = {idx}" for idx in range(1, 451)]
+        (root / "big.py").write_text("\n".join(big_lines) + "\n", encoding="utf-8")
+
+        out_big, err_big = execute_tool({"name": "read", "arguments": {"path": "big.py"}}, root)
+        assert err_big is False
+        assert "truncated at 4000/" in out_big
+        assert "start_line" in out_big
+
+        out_rng, err_rng = execute_tool(
+            {"name": "read", "arguments": {"path": "big.py", "start_line": 250, "end_line": 253}},
+            root,
+        )
+        assert err_rng is False
+        assert "250: line_0250 = 250" in out_rng
+        assert "253: line_0253 = 253" in out_rng
+        assert "254:" not in out_rng
+
+
+def test_stage5_dedicated_per_family_curriculum_and_zero_leakage():
+    from harbor_grpo.warmstart_trajectories import build_stage5_curriculum_plan
+
+    repo_root = Path(__file__).resolve().parents[1]
+    swe_train = json.loads((repo_root / "benchmarks" / "practice_repo_tasks.json").read_text(encoding="utf-8"))
+    bl_train = json.loads((repo_root / "benchmarks" / "blender_train_tasks.json").read_text(encoding="utf-8"))
+    eval_r25 = json.loads((repo_root / "benchmarks" / "repo_tasks.json").read_text(encoding="utf-8"))
+    eval_b30 = json.loads((repo_root / "benchmarks" / "blender_bench_30.json").read_text(encoding="utf-8"))
+
+    warm_tasks, schedule = build_stage5_curriculum_plan(bl_train, swe_train)
+    assert len(warm_tasks) == 52
+    assert len(schedule) == 24
+    assert [b for b, _ in schedule[:7]] == ["shader_nodes"] * 7
+    assert [b for b, _ in schedule[7:14]] == ["camera_render"] * 7
+    assert [b for b, _ in schedule[14:19]] == ["hierarchy_constraints"] * 5
+    assert [b for b, _ in schedule[19:24]] == ["consolidation_5fam_swe"] * 5
+
+    # Every task inside the dedicated queues must match its target 3D family and have zero eval overlap
+    assert all(t["family"] == "shader_nodes" for t in schedule[0][1])
+    assert all(t["family"] == "camera_render" for t in schedule[7][1])
+    assert all(t["family"] == "hierarchy_constraints" for t in schedule[14][1])
+
+    eval_ids = {t["task_id"] for t in eval_r25} | {t["task_id"] for t in eval_b30}
+    train_ids = {t["task_id"] for t in warm_tasks} | {t["task_id"] for _, q in schedule for t in q}
+    assert not (eval_ids & train_ids)
+
+
+def test_stage5_swebench_verified_patch_parser_test_guard_and_commands():
+    from harbor_grpo.eval_swebench_verified import (
+        apply_unified_patch,
+        assert_swebench_zero_leakage,
+        build_swebench_test_command,
+        extract_patch_file_paths,
+        is_swebench_test_path,
+    )
+
+    sample_patch = (
+        "diff --git a/tests/expressions/tests.py b/tests/expressions/tests.py\n"
+        "--- a/tests/expressions/tests.py\n"
+        "+++ b/tests/expressions/tests.py\n"
+        "@@ -1,2 +1,2 @@\n"
+        "-x = 1\n"
+        "+x = 2\n"
+        "diff --git a/tests/queries/test_bulk_update.py b/tests/queries/test_bulk_update.py\n"
+        "--- a/tests/queries/test_bulk_update.py\n"
+        "+++ b/tests/queries/test_bulk_update.py\n"
+        "@@ -1 +1 @@\n"
+        "-y = 1\n"
+        "+y = 2\n"
+    )
+    paths = extract_patch_file_paths(sample_patch)
+    assert paths == ["tests/expressions/tests.py", "tests/queries/test_bulk_update.py"]
+
+    for tp in ("tests/test_blueprints.py", "testing/test_mark.py", "xarray/tests/test_merge.py", "sympy/core/tests/test_symbol.py"):
+        assert is_swebench_test_path(tp) is True
+    for sp in ("src/flask/sansio/blueprints.py", "requests/utils.py", "django/db/models/fields/__init__.py"):
+        assert is_swebench_test_path(sp) is False
+
+    dj_cmd = build_swebench_test_command(
+        {
+            "repo": "django/django",
+            "test_patch": sample_patch,
+            "FAIL_TO_PASS": "[]",
+            "PASS_TO_PASS": "[]",
+        }
+    )
+    assert "tests/runtests.py" in dj_cmd
+    assert "expressions" in dj_cmd and "queries.test_bulk_update" in dj_cmd
+
+    with tempfile.TemporaryDirectory() as tmp:
+        wd = Path(tmp)
+        (wd / "pkg").mkdir()
+        (wd / "pkg" / "mod.py").write_text("def add(a, b):\n    return a - b\n", encoding="utf-8")
+        diff = (
+            "diff --git a/pkg/mod.py b/pkg/mod.py\n"
+            "--- a/pkg/mod.py\n"
+            "+++ b/pkg/mod.py\n"
+            "@@ -1,2 +1,2 @@\n"
+            " def add(a, b):\n"
+            "-    return a - b\n"
+            "+    return a + b\n"
+        )
+        ok, _ = apply_unified_patch(wd, diff)
+        assert ok is True
+        assert "return a + b" in (wd / "pkg" / "mod.py").read_text(encoding="utf-8")
+
+    assert_swebench_zero_leakage(
+        [[{"role": "user", "content": "Fix btrain_03_01_matte_ceramic_shader"}]],
+        [{"instance_id": "pallets__flask-5014"}],
+    )
+    with pytest.raises(AssertionError):
+        assert_swebench_zero_leakage(
+            [[{"role": "user", "content": "Leaked pallets__flask-5014"}]],
+            [{"instance_id": "pallets__flask-5014"}],
+        )
+
+
+def test_stage55_bm25_repo_map_ranks_target_file_without_oracle_patch():
+    from harbor_grpo.eval_swebench_verified import build_zero_leakage_bm25_repo_map
+
+    with tempfile.TemporaryDirectory() as tmp:
+        wd = Path(tmp)
+        (wd / "django" / "db" / "migrations").mkdir(parents=True)
+        (wd / "django" / "utils").mkdir(parents=True)
+        (wd / "tests" / "migrations").mkdir(parents=True)
+        (wd / "django" / "db" / "migrations" / "autodetector.py").write_text(
+            "class MigrationAutodetector:\n    def generate_renamed_fields(self):\n        return []\n",
+            encoding="utf-8",
+        )
+        (wd / "django" / "utils" / "timezone.py").write_text("def now():\n    return 0\n", encoding="utf-8")
+        (wd / "tests" / "migrations" / "test_autodetector.py").write_text(
+            "def test_rename():\n    assert MigrationAutodetector\n",
+            encoding="utf-8",
+        )
+        rmap = build_zero_leakage_bm25_repo_map(
+            workdir=wd,
+            problem_statement="MigrationAutodetector crashes inside generate_renamed_fields when renaming model and field.",
+        )
+        assert "django/db/migrations/autodetector.py" in rmap
+        assert "generate_renamed_fields" in rmap
+        # Protected test files must never appear as edit targets in the BM25 source map
+        assert "test_autodetector.py" not in rmap
+
+
 

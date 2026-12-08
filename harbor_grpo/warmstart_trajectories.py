@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import random
 import tempfile
 from typing import Any
 
@@ -163,7 +164,8 @@ def synthesize_verified_train_trajectory(task: dict[str, Any]) -> list[dict[str,
         t2_calls = []
         for rel_path, new_src in task["gold_patch"].items():
             old_src = task["files"].get(rel_path, "")
-            if old_src and len(old_src) < 1400 and old_src != new_src:
+            use_compact_write = is_blender and len(new_src) > 850
+            if old_src and len(old_src) < 1400 and old_src != new_src and not use_compact_write:
                 t2_calls.append(
                     {"name": "edit", "arguments": {"path": rel_path, "oldText": old_src, "newText": new_src}}
                 )
@@ -235,3 +237,56 @@ def select_stratified_tasks(tasks: list[dict[str, Any]], per_group: int = 4) -> 
             if round_i < len(buckets[key]):
                 picked.append(buckets[key][round_i])
     return picked
+
+
+def build_stage5_curriculum_plan(
+    blender_train_tasks: list[dict[str, Any]],
+    swe_train_tasks: list[dict[str, Any]],
+    seed: int = 3407,
+) -> tuple[list[dict[str, Any]], list[tuple[str, list[dict[str, Any]]]]]:
+    """Build (1) targeted train-only warmstart task list and (2) dedicated per-family AsyncGRPO curriculum blocks."""
+    rng = random.Random(seed)
+    by_fam: dict[str, list[dict[str, Any]]] = {}
+    for t in blender_train_tasks:
+        by_fam.setdefault(t["family"], []).append(t)
+    for fam_tasks in by_fam.values():
+        rng.shuffle(fam_tasks)
+
+    swe_shuffled = list(swe_train_tasks)
+    rng.shuffle(swe_shuffled)
+
+    warm_tasks: list[dict[str, Any]] = (
+        by_fam["shader_nodes"][:10]
+        + by_fam["camera_render"][:10]
+        + by_fam["hierarchy_constraints"][:8]
+        + by_fam["bmesh_geometry"][:6]
+        + by_fam["asset_export"][:6]
+        + swe_shuffled[:12]
+    )
+
+    shader_q = by_fam["shader_nodes"][10:] + by_fam["shader_nodes"][:10]
+    camera_q = by_fam["camera_render"][10:] + by_fam["camera_render"][:10]
+    hier_q = by_fam["hierarchy_constraints"][8:] + by_fam["hierarchy_constraints"][:8]
+    consolidation_q: list[dict[str, Any]] = []
+    bmesh_q = by_fam["bmesh_geometry"][6:] + by_fam["bmesh_geometry"][:6]
+    export_q = by_fam["asset_export"][6:] + by_fam["asset_export"][:6]
+    swe_q = swe_shuffled[12:] + swe_shuffled[:12]
+    for i in range(15):
+        consolidation_q.extend(
+            [
+                bmesh_q[i % len(bmesh_q)],
+                swe_q[(2 * i) % len(swe_q)],
+                export_q[i % len(export_q)],
+                shader_q[i % len(shader_q)],
+                camera_q[i % len(camera_q)],
+                swe_q[(2 * i + 1) % len(swe_q)],
+            ]
+        )
+
+    curriculum_schedule: list[tuple[str, list[dict[str, Any]]]] = (
+        [("shader_nodes", shader_q)] * 7
+        + [("camera_render", camera_q)] * 7
+        + [("hierarchy_constraints", hier_q)] * 5
+        + [("consolidation_5fam_swe", consolidation_q)] * 5
+    )
+    return warm_tasks, curriculum_schedule

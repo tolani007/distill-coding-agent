@@ -125,7 +125,10 @@ def ensure_python_shims() -> str:
     if real_blender and Path(real_blender).resolve() != (shim_dir / "blender").resolve():
         bl = shim_dir / "blender"
         if not bl.exists():
-            bl.write_text(f'#!/bin/sh\nexec "{real_blender}" --background -noaudio -t 2 "$@"\n', encoding="utf-8")
+            bl.write_text(
+                f'#!/bin/sh\nCUDA_VISIBLE_DEVICES="" exec "{real_blender}" --background -noaudio -t 2 "$@"\n',
+                encoding="utf-8",
+            )
             bl.chmod(0o755)
         os.environ["BLENDER_BIN"] = str(bl)
     _SHIM_DIR = shim_dir
@@ -181,9 +184,12 @@ def run_authoritative_pytest(task: dict, workdir: Path, timeout: int = 15) -> tu
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
 
+    shim_path = ensure_python_shims()
     env = {
         **os.environ,
+        "CUDA_VISIBLE_DEVICES": "",
         "PYTHONPATH": str(workdir),
+        "PATH": f"{shim_path}:{os.environ.get('PATH', '')}",
         "PYTHONDONTWRITEBYTECODE": "1",
         "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
     }
@@ -659,6 +665,9 @@ ARG_ALIASES = {
     "new_str": "newText",
     "replace": "newText",
     "ReplacementContent": "newText",
+    "StartLine": "start_line",
+    "EndLine": "end_line",
+    "offset": "start_line",
 }
 
 ARGUMENT_JSON_KEYS = {
@@ -670,6 +679,9 @@ ARGUMENT_JSON_KEYS = {
     "newText",
     "old_str",
     "new_str",
+    "start_line",
+    "end_line",
+    "limit",
 } | set(ARG_ALIASES.keys())
 
 FUNCTION_JSON_KEYS = {
@@ -725,9 +737,35 @@ def execute_tool(call: dict, workdir: Path, cmd_timeout: int = 10) -> tuple[str,
             target = safe_resolve(workdir, raw_path)
             if not target.is_file():
                 available = list_workdir_files(workdir)
-                avail_str = ", ".join(available) if available else "(none)"
+                if len(available) > 40:
+                    avail_str = ", ".join(available[:40]) + f" ... ({len(available)} files total; use bash find/grep)"
+                else:
+                    avail_str = ", ".join(available) if available else "(none)"
                 return f"Error: file not found: {args.get('path')}. Available files: {avail_str}", True
-            return target.read_text(encoding="utf-8")[:4000], False
+            full_txt = target.read_text(encoding="utf-8", errors="replace")
+            s_line = args.get("start_line")
+            e_line = args.get("end_line")
+            lim = args.get("limit")
+            if s_line is not None or e_line is not None or lim is not None:
+                lines = full_txt.splitlines()
+                start_idx = max(0, int(s_line) - 1) if s_line is not None else 0
+                if e_line is not None:
+                    end_idx = min(len(lines), int(e_line))
+                elif lim is not None:
+                    end_idx = min(len(lines), start_idx + int(lim))
+                else:
+                    end_idx = min(len(lines), start_idx + 140)
+                numbered = "\n".join(f"{ln}: {lines[ln - 1]}" for ln in range(start_idx + 1, end_idx + 1))
+                return numbered[:6000], False
+            if len(full_txt) <= 4000:
+                return full_txt, False
+            total_lines = full_txt.count("\n") + 1
+            shown_lines = full_txt[:4000].count("\n") + 1
+            return (
+                full_txt[:4000]
+                + f"\n...[truncated at 4000/{len(full_txt)} chars (~line {shown_lines}/{total_lines}); use start_line/end_line or bash grep/sed]...",
+                False,
+            )
 
         if name == "write":
             raw_path = str(args.get("path", ""))
@@ -765,9 +803,11 @@ def execute_tool(call: dict, workdir: Path, cmd_timeout: int = 10) -> tuple[str,
         if name == "bash":
             cmd = str(args.get("command", ""))
             shim_path = ensure_python_shims()
+            py_path = f"{workdir}:{workdir / 'src'}" if (workdir / "src").is_dir() else str(workdir)
             env = {
                 **os.environ,
-                "PYTHONPATH": str(workdir),
+                "CUDA_VISIBLE_DEVICES": "",
+                "PYTHONPATH": py_path,
                 "PATH": f"{shim_path}:{os.environ.get('PATH', '')}",
                 "PYTHONDONTWRITEBYTECODE": "1",
                 "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
