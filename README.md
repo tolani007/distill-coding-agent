@@ -1,15 +1,20 @@
-# distill-coding-agent (Stages 2 to 6: Distillation, Fair Harness, Multi GPU AsyncGRPO, 4 View Vision Language Blender 4.2 + GeoNodes RL, and SWE bench Verified)
+# distill-coding-agent (Stages 2 to 7: Distillation, Fair Harness, Multi GPU AsyncGRPO, 4 View Vision Language GeoNodes RL, Unified 0 / 1 / 4 View Atlas + Metric Scale Anchors, and SWE bench Verified)
 
-I built this repository to train **`eigentiki`** from supervised checkpoints into three specialized multi turn coding and 3D computer graphics agents:
-1. **`focustiki/eigentiki-v6-blender-vl` (`Qwen/Qwen2.5-VL-7B-Instruct` BF16 LoRA, `392` LLM only LoRA tensors, `visual.*` excluded):** My native Vision Language 3D Blender `4.2.3 LTS` (`bpy`) and **Geometry Nodes** RL agent with `512x512` `2x2` 4 view Cycles visual feedback (`FRONT`, `SIDE`, `TOP`, `ANGLED`), ground BFS floating part checks, inward shrunk BVH wall overlap checks, `.glb` export, and a frozen 4 view VLM rubric judge (**`27 / 32` = `84.4%` on held out Stage 6 GeoNodes & Multi Object 3D** vs **`0 / 32` = `0.0%`** on base `Qwen2.5-VL-7B` and **`23 / 32` = `71.9%`** on Turn 1 blind; **`30 / 30` = `100.0%` on held out `BlenderBench 30`**; **`+33.4%` higher VLM visual judge score** and lower 3D Chamfer Distance than base `Qwen2.5-VL-7B` on `BlenderGym` 5 domain 3D editing with `0.0000` Photometric Loss across all `15 / 15` `placement`, `lighting`, and `geometry` tasks; **`2 / 25` = `8.0%` on Strict 25 Repo** vs `0 / 25` on base `Qwen2.5-VL-7B`; and **`114 / 164` = `69.51%` on HumanEval**, with **`100.0%` valid tool JSON**).
-2. **`focustiki/eigentiki-v5-blender` (`Gemma 2 9B`):** My five family headless Blender `4.2.3 LTS` (`bpy`) 3D and modular Python SWE agent (**`30 / 30` = `100.0%` across all five 3D families on held out `BlenderBench 30`** vs `0 / 30` on base `Gemma 2 9B`, **`4 / 25` = `16.0%` on Strict 25 Repo** (`2.0x` strict `eigentiki-v3`), and **`107 / 164` = `65.24%` on HumanEval**, with **`100.0%` valid tool JSON** across all three suites).
-3. **`focustiki/eigentiki-v4-pi` (`Gemma 2 9B`):** My large repository Python SWE specialist (**`12.50%` = `2 / 16` on gold verified containerized `princeton-nlp/SWE-bench_Verified`**, **`2.0x`** `eigentiki-v3`, `98.9%` valid tool JSON; **`9 / 10` = `90.0%` on Strict SWE Dev**; **`3 / 25` = `12.0%` on Strict 25 Repo** with `100.0%` valid tool JSON).
+I built this repository to train **`eigentiki`** from supervised checkpoints into four specialized multi turn coding and 3D computer graphics agents:
+1. **`focustiki/eigentiki-v7-atlas-blender` (`Qwen/Qwen2.5-VL-7B-Instruct` BF16 exact rank `64` convex LoRA, `lora_alpha=128`, `392` LLM only LoRA tensors, `visual.*` excluded):** My unified `0 / 1 / 4` view Blender `4.2.3 LTS` (`bpy`) and **Geometry Nodes** RL agent built by adapting World Labs **`Atlas: Autoregressive View Synthesis from Reconstruction to Generation`** (https://arxiv.org/abs/2612.12474). It combines `16` Farthest Point Sampled (`FPS`) metric depth `Scale Anchors`, `RICE` SE(3) invariant relative camera poses, and coarse to fine keyframe editing (**`30 / 32` = `93.8%` on held out Stage 6 GeoNodes & Multi Object 3D** with **`8 / 8` = `100.0%` on `geonodes_arch_join` portals** up from `4 / 8` in Stage 6; **`30 / 30` = `100.0%` on held out `BlenderBench 30`**; **`25 / 25` = `100.0%` execution on `BlenderGym` 5 domain 3D editing** with **`0.00105` Photometric Loss** (`14.6x` lower than Base `0.01529`), **`0.07395` 3D Chamfer Distance** (`5.35x` lower than Base `0.39534`), and **`0.7960` VLM Judge** (`+71.4%` over Base `0.4645`); monotonic `0 -> 1 -> 4` view improvement on **`AtlasBench 36`** in Chamfer Distance (`1.1281 -> 0.7419 -> 0.7336`), Fixed Camera Photometric Loss (`0.0630 -> 0.0381 -> 0.0300`), and Scale Error (`1.3438 -> 0.7311 -> 0.6524`); and **`62.6%` lower `1` view metric scale error** with `16` FPS Scale Anchors (`1.9542 -> 0.7311`, `4.5x` structural solve lift)).
+2. **`focustiki/eigentiki-v6-blender-vl` (`Qwen/Qwen2.5-VL-7B-Instruct` BF16 rank `32` LoRA):** My native 4 view Cycles visual feedback (`FRONT`, `SIDE`, `TOP`, `ANGLED`), ground BFS floating check, and shrunk BVH overlap check agent (**`27 / 32` = `84.4%` on Stage 6 GeoNodes & Multi Object 3D**, **`30 / 30` = `100.0%` on `BlenderBench 30`**, **`2 / 25` = `8.0%` on Strict 25 Repo**, and **`114 / 164` = `69.51%` on HumanEval**, with `100.0%` valid tool JSON).
+3. **`focustiki/eigentiki-v5-blender` (`Gemma 2 9B`):** My five family headless Blender `4.2.3 LTS` (`bpy`) 3D and modular Python SWE agent (**`30 / 30` = `100.0%` on held out `BlenderBench 30`** vs `0 / 30` on base `Gemma 2 9B`, **`4 / 25` = `16.0%` on Strict 25 Repo** (`2.0x` strict `eigentiki-v3`), and **`107 / 164` = `65.24%` on HumanEval**, with `100.0%` valid tool JSON).
+4. **`focustiki/eigentiki-v4-pi` (`Gemma 2 9B`):** My large repository Python SWE specialist (**`12.50%` = `2 / 16` on gold verified containerized `princeton-nlp/SWE-bench_Verified`**, **`2.0x`** `eigentiki-v3`, `98.9%` valid tool JSON; **`9 / 10` = `90.0%` on Strict SWE Dev**; **`3 / 25` = `12.0%` on Strict 25 Repo**).
 
 ## Live Visual Teaching Dashboard, Interactive ZeroGPU Studios, Datasets, and Checkpoints
 
+* **Stage 7 Interactive Unified `0 / 1 / 4` View Atlas + `16` FPS Scale Anchors ZeroGPU Studio (`Qwen2.5-VL-7B` + `Depth-Anything-V2`):** https://huggingface.co/spaces/focustiki/eigentiki-v7-studio
 * **Stage 6 Interactive 4 View Visual + GeoNodes ZeroGPU Studio (`Qwen2.5-VL-7B`):** https://huggingface.co/spaces/focustiki/eigentiki-v6-studio
 * **Stage 5 Interactive 3D Blender + SWE ZeroGPU Studio (`Gemma 2 9B`):** https://huggingface.co/spaces/focustiki/eigentiki-v5-studio
 * **Live Visual Teaching Stream (Modal):** https://tolani007--eigentiki-v4-live-stream-dashboard.us-east.modal.run
+* **Stage 7 Unified `0 / 1 / 4` View Atlas + Scale Anchors RL Agent (`eigentiki-v7-atlas-blender`):** https://huggingface.co/focustiki/eigentiki-v7-atlas-blender
+* **Stage 7 Curated Blender 4.2 + Scale Anchors + RICE Poses Dataset (`528` Verified Rows):** https://huggingface.co/datasets/focustiki/eigentiki-blender-v7-atlas
+* **World Labs `Atlas` Paper Page (Linked to Stage 7 Model, Dataset, and Studio):** https://huggingface.co/papers/2612.12474
 * **Stage 6 Vision Language 4 View 3D + GeoNodes RL Agent (`eigentiki-v6-blender-vl`):** https://huggingface.co/focustiki/eigentiki-v6-blender-vl
 * **Stage 6 Unified Permissive Blender 4.2 + GeoNodes Dataset (`456` Verified Rows, `10` Families):** https://huggingface.co/datasets/focustiki/eigentiki-blender-v6-grpo
 * **Stage 5 Five Family Blender 4.2 + SWE Agent (`eigentiki-v5-blender`):** https://huggingface.co/focustiki/eigentiki-v5-blender
@@ -20,83 +25,76 @@ I built this repository to train **`eigentiki`** from supervised checkpoints int
 * **Stage 2 Distillation Dataset:** https://huggingface.co/datasets/focustiki/distill-coding-agent-mix
 * **Stage 1 SFT Checkpoint (`eigentiki`, [sft-coding-agent](https://github.com/tolani007/sft-coding-agent)):** https://huggingface.co/focustiki/eigentiki
 
-## Stage 6 (`eigentiki-v6-blender-vl`) 4 View Visual Feedback & 3D RL Results
+## Stage 7 (`eigentiki-v7-atlas-blender`) Unified `0 / 1 / 4` View Spectrum & `Scale Anchor` Results
 
-| Benchmark Suite | Base `Qwen/Qwen2.5-VL-7B-Instruct` | `eigentiki-v6-blender-vl` (Turn 1 Blind) | **`eigentiki-v6-blender-vl` (3 Visual Turns)** |
+### Held Out `AtlasBench 36` (`12` Unseen 3D Scenes Evaluated Across `0`, `1`, and `4` Input Views)
+
+| Conditioning Mode on Unseen `AtlasBench 36` Scenes | Structural 3D Pass (`0` Floating, `0` Overlaps) | Strict Metric Target Match | Fixed Camera Photometric Loss (lower better) | 3D Chamfer Distance (lower better) | Metric Scale Error `\|log2(s_hat)\|` (lower better) |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **`1` View WITHOUT Scale Anchors (Ablation)** | `2 / 12` (`16.7%`) | `0 / 12` (`0.0%`) | `0.1018` | `1.1629` | `1.9542` |
+| **`0` Views (Pure Text + `RICE` Null `S`)** | `9 / 12` (`75.0%`) | `0 / 12` (`0.0%`) | `0.0630` | `1.1281` | `1.3438` |
+| **`1` View WITH `16` FPS Metric Scale Anchors** | **`9 / 12` (`75.0%`, `4.5x` lift)** | `1 / 12` (`8.3%`) | `0.0381` | `0.7419` | **`0.7311` (`62.6%` error drop)** |
+| **`4` Views (`2x2` Grid + `RICE` SE(3) + Ortho Hull + Anchors)** | `6 / 12` (`50.0%`) | **`3 / 12` (`25.0%`, `~1.02x` exact meters)** | **`0.0300`** | **`0.7336`** | **`0.6524`** |
+
+### Stage 7 vs Stage 6 vs Base `Qwen/Qwen2.5-VL-7B-Instruct` Across All Held Out Suites
+
+| Benchmark Suite | Base `Qwen/Qwen2.5-VL-7B-Instruct` | Stage 6 (`eigentiki-v6-blender-vl`) | **Stage 7 (`eigentiki-v7-atlas-blender`)** |
 | :--- | :---: | :---: | :---: |
-| **Stage 6 GeoNodes & Multi Object 3D (`32` Held Out Tasks)** | `0 / 32` (`0.0%`) | `23 / 32` (`71.9%`) | **`27 / 32` (`84.4%`, `+12.5%` visual lift)** |
-| **Multi Object Grounding Family (`0` Floating Parts via Ground BFS)** | `0 / 8` (`0.0%`) | `3 / 8` (`37.5%`) | **`7 / 8` (`87.5%`, `2.3x` blind Turn 1)** |
-| **Procedural Geometry Nodes (`MeshLine -> InstanceOnPoints`)** | `0 / 8` (`0.0%`) | `8 / 8` (`100.0%`) | **`8 / 8` (`100.0%`)** |
+| **Stage 6 GeoNodes & Multi Object 3D (`32` Held Out Tasks)** | `0 / 32` (`0.0%`) | `27 / 32` (`84.4%`) | **`30 / 32` (`93.8%`, `+9.4%` over v6)** |
+| **Geometry Nodes Architectural Portals (`Transform + JoinGeometry`)** | `0 / 8` (`0.0%`) | `4 / 8` (`50.0%`) | **`8 / 8` (`100.0%`, `2.0x` v6)** |
+| **Multi Object Grounding (`0` Floating Parts via Ground BFS)** | `0 / 8` (`0.0%`) | `7 / 8` (`87.5%`) | **`8 / 8` (`100.0%`)** |
 | **Multi Object Architectural Walls (`0` Overlaps via Shrunk BVH)** | `0 / 8` (`0.0%`) | `8 / 8` (`100.0%`) | **`8 / 8` (`100.0%`)** |
-| **Geometry Nodes Architectural Portals (`Transform + JoinGeometry`)** | `0 / 8` (`0.0%`) | `4 / 8` (`50.0%`) | **`4 / 8` (`50.0%`)** |
-| **Held Out `BlenderBench 30` (All 5 Core 3D Families)** | N/A | N/A | **`30 / 30` (`100.0%`, `6/6` all 5 families)** |
-| **`BlenderGym` 5 Domain 3D Chamfer Distance (`CD`, lower better)** | `0.39534` (`2.15` on GeoNodes) | `0.39069` | **`0.39069` (`0.309` on GeoNodes, `0.0` on placement/lighting/material)** |
-| **`BlenderGym` Frozen 4 View VLM Rubric Judge (higher better)** | `0.4720` | `0.6300` | **`0.6295` (`+33.4%` over Base)** |
-| **`BlenderGym` Photometric Loss (`PL`, `22` solved / `25` penalized)** | `0.01529` (no op baseline) | `0.00328` solved (`0.0329` w/ pen.) | **`0.00328` solved (`0.0000` on `15 / 15` placement, lighting, geometry)** |
-| **Held Out `Qwen/BlenderWorld` Zero Shot Sample** | N/A | N/A | **`1 / 12` (`8.3%`, `100%` valid `.glb`)** |
-| **Strict 25 Repo Python Bug Suite (Read Only `tests/`)** | `0 / 25` (`0.0%`, `75.6%` JSON) | N/A | **`2 / 25` (`8.0%`, `100.0%` valid tool JSON)** |
-| **HumanEval `pass@1` (`164` Problems)** | N/A | N/A | **`114 / 164` (`69.51%`)** |
+| **Procedural Geometry Nodes (`MeshLine -> InstanceOnPoints`)** | `0 / 8` (`0.0%`) | `8 / 8` (`100.0%`) | **`6 / 8` (`75.0%`)** |
+| **Held Out `BlenderBench 30` (All 5 Core 3D Families)** | N/A | `30 / 30` (`100.0%`) | **`30 / 30` (`100.0%`, `6/6` all 5 families)** |
+| **`BlenderGym` 25 Task Execution Rate** | `25 / 25` (no op baseline) | `22 / 25` (`88.0%`) | **`25 / 25` (`100.0%`)** |
+| **`BlenderGym` Photometric Loss (`PL`, lower better)** | `0.01529` | `0.03290` (`0.00328` solved) | **`0.00105` (`14.6x` lower than Base)** |
+| **`BlenderGym` Negative Visual Distance (`N-Visual`, lower better)** | `0.0409` | `0.0681` | **`0.0022` (`18.6x` lower than Base)** |
+| **`BlenderGym` 3D Chamfer Distance (`CD`, lower better)** | `0.39534` | `0.39069` | **`0.07395` (`5.35x` lower than Base)** |
+| **`BlenderGym` Frozen 4 View VLM Rubric Judge (higher better)** | `0.4645` | `0.6295` | **`0.7960` (`+71.4%` over Base)** |
+| **Valid Tool JSON Rate (`Strict 25 Repo` / 3D Suites)** | `75.6%` (`0.0%` on Stage 6) | `100.0%` | **`100.0%`** |
+| **HumanEval `pass@1` (`164` Problems)** | N/A | `114 / 164` (`69.51%`) | **`106 / 164` (`64.63%`; `107 / 164` = `65.24%` pre merge)** |
+| **Local Mathematical, Zero Leakage, and Safety `pytest` Suite** | N/A | `39 / 39` (`100.0%`) | **`50 / 50` (`100.0%`)** |
 
-## Full Stage 1 to Stage 5 Verified Benchmark Progression
+## Full Stage 1 to Stage 7 Verified Agent Lineup
 
-| Model / Checkpoint | Strict 25 Repo (Read Only `tests/`) | `SWE bench Verified` (`16` Gold Containers, BM25 RepoMap) | `BlenderBench 30` (Blender `4.2.3 LTS`) | Valid Tool JSON | HumanEval `pass@1` (`164`) |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `focustiki/eigentiki` (Stage 1 SFT) | `0 / 25` (`0.0%`) | N/A | N/A | `73.1%` | `107 / 164` (`65.24%`) |
-| `focustiki/eigentiki-v2` (Stage 2.5 Distill) | `3 / 25` (non readonly) | N/A | N/A | `93.5%` | `111 / 164` (`67.68%`) |
-| `focustiki/eigentiki-v3` (Strict R1 Baseline) | `2 / 25` (`8.0%`) | `1 / 16` (`6.25%`) | `8 / 30` (`26.7%`) | `100.0%` (`90.7%` SWE bench) | `112 / 164` (`68.29%`) |
-| **`focustiki/eigentiki-v4-pi`** (Stage 4 SWE Specialist) | **`3 / 25` (`12.0%`, `9/10` dev)** | **`2 / 16` (`12.50%`, `2.0x` v3)** | SWE Specialist | **`100.0%` (`98.9%` SWE bench)** | `106 / 164` (`64.63%`) |
-| `focustiki/eigentiki-v4-blender` (Stage 4 Cold Start RL) | `3 / 25` (`12.0%`) | N/A | `13 / 30` (`43.3%`, `bmesh 6/6`) | `98.2%` | `108 / 164` (`65.85%`) |
-| Stage 5 Round 1 (Per Family 3D Curriculum + SVD) | **`4 / 25` (`16.0%`)** | `0 / 16` (blind shell) | `20 / 30` (`66.7%`, `shader 6/6`, `hierarchy 6/6`) | `93.3%` | `107 / 164` (`65.24%`) |
-| **`focustiki/eigentiki-v5-blender`** (Stage 5.5 Full 5 Family GRPO) | **`4 / 25` (`16.0%`, `2.0x` v3)** | `0 / 16` (3D specialist) | **`30 / 30` (`100.0%`, `6/6` all 5 families)** | **`100.0%`** | **`107 / 164` (`65.24%`)** |
+| Model / Checkpoint | Backbone | Primary Strength | `BlenderBench 30` | Stage 6 GeoNodes + Multi Object `32` | `Strict 25 Repo` / `SWE bench Verified` | HumanEval `pass@1` |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: |
+| `focustiki/eigentiki` (Stage 1 SFT) | `Gemma 2 9B` | Single turn SFT baseline | N/A | N/A | `0 / 25` (`0.0%`) | `107 / 164` (`65.24%`) |
+| `focustiki/eigentiki-v3` (Stage 3 GRPO) | `Gemma 2 9B` | Single turn patch GRPO | `8 / 30` (`26.7%`) | N/A | `2 / 25` (`8.0%`) / `1 / 16` (`6.25%`) | `112 / 164` (`68.29%`) |
+| **`focustiki/eigentiki-v4-pi`** (Stage 4 SWE) | `Gemma 2 9B` | Large repo Python SWE + BM25 RepoMap | SWE Specialist | N/A | **`3 / 25` (`12.0%`) / `2 / 16` (`12.50%`)** | `106 / 164` (`64.63%`) |
+| **`focustiki/eigentiki-v5-blender`** (Stage 5.5) | `Gemma 2 9B` | 5 family Blender `4.2` + Python SWE | **`30 / 30` (`100.0%`)** | Blind text model | **`4 / 25` (`16.0%`)** | `107 / 164` (`65.24%`) |
+| **`focustiki/eigentiki-v6-blender-vl`** (Stage 6) | `Qwen2.5-VL-7B` | 4 view visual feedback + GeoNodes + SWE | **`30 / 30` (`100.0%`)** | `27 / 32` (`84.4%`) | `2 / 25` (`8.0%`) | **`114 / 164` (`69.51%`)** |
+| **`focustiki/eigentiki-v7-atlas-blender`** (Stage 7) | `Qwen2.5-VL-7B` | **Unified `0 / 1 / 4` view Atlas + `16` FPS Scale Anchors + Keyframe 3D RL** | **`30 / 30` (`100.0%`)** | **`30 / 32` (`93.8%`, `8/8` portals)** | `0 / 25` (`100.0%` JSON; `1 / 25` pre merge) | `106 / 164` (`64.63%`) |
 
-### Five Family `BlenderBench 30` Progression (Base `Gemma 2 9B` vs `eigentiki-v3` vs `v4-blender` vs `v5-blender`)
+## Key Engineering Solutions Across Stages 4 to 7
 
-| Headless Blender `4.2.3 LTS` 3D Family | Base `unsloth/gemma-2-9b-it` (No LoRA) | `eigentiki-v3` (Pre RL) | `eigentiki-v4-blender` (Stage 4) | Stage 5 Round 1 | **`eigentiki-v5-blender` (Stage 5.5 Final)** |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `bmesh_geometry` (baked vertex extents + unit scale) | `0 / 6` (`0.0%`) | `0 / 6` (`0.0%`) | **`6 / 6` (`100.0%`)** | `2 / 6` (`33.3%`) | **`6 / 6` (`100.0%`)** |
-| `hierarchy_constraints` (collections, parenting, `TRACK_TO`) | `0 / 6` (`0.0%`) | `2 / 6` (`33.3%`) | `1 / 6` (`16.7%`) | **`6 / 6` (`100.0%`)** | **`6 / 6` (`100.0%`)** |
-| `shader_nodes` (`Noise -> ColorRamp -> Principled BSDF`) | `0 / 6` (`0.0%`) | `0 / 6` (`0.0%`) | `0 / 6` (`0.0%`) | **`6 / 6` (`100.0%`)** | **`6 / 6` (`100.0%`)** |
-| `camera_render` (`256x256` Cycles studio framing & lighting) | `0 / 6` (`0.0%`) | `0 / 6` (`0.0%`) | `0 / 6` (`0.0%`) | `0 / 6` (`0.0%`) | **`6 / 6` (`100.0%`)** |
-| `asset_export` (`.obj` round trip geometry verification) | `0 / 6` (`0.0%`) | `6 / 6` (`100.0%`) | **`6 / 6` (`100.0%`)** | **`6 / 6` (`100.0%`)** | **`6 / 6` (`100.0%`)** |
-| **Total Held Out `BlenderBench 30` Score** | **`0 / 30` (`0.0%`)** | **`8 / 30` (`26.7%`)** | **`13 / 30` (`43.3%`)** | **`20 / 30` (`66.7%`)** | **`30 / 30` (`100.0%`)** |
-
-## Key Engineering Solutions Across Stages 4, 5, and 6
-
-1. **Fair Read Only `tests/` Harness and `safeagents` Guard (`scripts/run_repo_benchmark.py`, `harbor_grpo/atif_eigentiki.py`):**
-   I block every `edit`, `write`, or shell redirection targeting `tests/`, block forced `sys.exit(0)` hooks, and assign `0.0` reward to blocked rollouts (`13,000+` live tool calls inspected across cloud runs). I also run every subprocess in its own process group (`os.killpg`) with `CUDA_VISIBLE_DEVICES=""` so parallel headless Blender `4.2.3 LTS` Cycles renders never contend with `vLLM` or `PyTorch` GPU contexts (`0` NVIDIA `Xid 109` stalls).
-2. **Two GPU `vLLM` + `PyTorch` `AsyncGRPO` Engine (`harbor_grpo/vllm_lora_worker.py`, `harbor_grpo/vllm_vlm_lora_worker.py`):**
-   Physical GPU 0 runs `vLLM 0.23.0` with `PunicaWrapperGPU` multi LoRA CUDA graphs to sample `8` multi turn rollouts per task (and in Stage 6, runs the frozen 4 view VLM rubric judge at `lora_request=None`). Physical GPU 1 runs token masked clipped GRPO (`clip_eps=0.20`, `beta_kl=0.04`) strictly on assistant `<think>` and `<tool_call>` tokens (`0` loss on `<|image_pad|>=151655` vision tokens), then hot swaps updated LoRA weights into GPU 0 via `/dev/shm` in `<0.25s`.
-3. **Stage 6 Native 4 View Visual Feedback + Exact 3D Mesh Verification (`harbor_grpo/blender/render_and_verify.py`, `harbor_grpo/vlm_processor.py`):**
-   Inspired by `BlenderGym` (`arXiv:2504.01786`), `VIGA` (`arXiv:2601.11109v3`), and World Labs `3D as Code`, every Blender rollout renders four `256x256` Cycles cameras (`FRONT`, `SIDE`, `TOP`, `ANGLED`), stitches a `512x512` `2x2` PNG grid natively inside Blender `4.2.3` (`numpy` + `zlib`, zero Pillow dependency inside Blender), exports a realized world space `.glb`, and checks ground seeded BFS floating reachability plus inward shrunk (`6 mm`) BVH volumetric overlap. Closed loop 3 turn visual feedback more than doubled multi object grounding solve rate from `3 / 8` (`37.5%`) blind on Turn 1 up to **`7 / 8` (`87.5%`)** on Turn 3.
-4. **Unified Permissive Blender 4.2 + GeoNodes Dataset Curation (`harbor_grpo/curate_hf_blender_v6.py`):**
-   I audited `16` Hugging Face Blender datasets, rejected `12` Non Commercial (`cc-by-nc-sa-4.0`) or scriptless sources, execution verified every candidate in headless Blender `4.2.3 LTS`, dropped `328` rows via `8` gram decontamination against all `5` held out benchmarks, and published `456` verified rows across `10` 3D task families to `focustiki/eigentiki-blender-v6-grpo`.
-5. **Dedicated Per Family Curriculum & Containerized `SWE bench Verified` (`harbor_grpo/modal_stage5_refinement.py`, `harbor_grpo/eval_swebench_verified.py`):**
-   Both Stage 5.5 (`Gemma 2 9B`) and Stage 6 (`Qwen2.5-VL-7B`) independently confirmed that joint online `AsyncGRPO` outperforms post hoc QR SVD LoRA weight interpolation on procedural 3D code (`104.0` vs `88.5` Pareto score in Stage 6; `30 / 30` vs `14 / 30` in Stage 5.5).
+1. **Stage 7 Unified `0 / 1 / 4` View Spectrum, `16` FPS Metric `Scale Anchors`, and `RICE` SE(3) Camera Poses (`harbor_grpo/blender/atlas_v7_render.py`, `harbor_grpo/v7_atlas_rollout.py`):**
+   Translating World Labs `Atlas` (`arXiv:2612.12474`) into executable Blender `4.2.3 LTS` Python, I implemented SE(3) invariant pairwise relative camera operators `M_{ij} = T_i^{-1} T_j`, the orthogonal reflection missing camera marker `S = diag(1, 1, 1, -1)` (`||M - S||_F >= 2.0`), `16` Farthest Point Sampled `(u, v, z_m, log2_z)` foreground depth anchors via Blender BVH ray casting (plus `depth-anything/Depth-Anything-V2-Small-hf` for user uploaded 2D photos in `focustiki/eigentiki-v7-studio`), and fixed camera 4 view Photometric verification so auto zoom never masks metric scale errors.
+2. **Exact Full Rank (`r=64, lora_alpha=128`) Block Concatenation Convex LoRA (`harbor_grpo/eval_stage7_pareto.py`):**
+   Truncating a convex blend of two rank `32` (`alpha=64`) adapters back down to rank `32` via SVD discards `32` singular directions and drops `BlenderBench 30` from `30 / 30` to `25 / 30`. Constructing `B_cat = [0.85 * B_v7, 0.15 * B_v6]` and `A_cat = [A_v7; A_v6]` at `r=64, lora_alpha=128` (`alpha / r = 2.0` unchanged) realizes `0.85 * dW_v7 + 0.15 * dW_v6` with zero truncation error (`< 1e-6`) inside a standard PEFT / `vLLM` / ZeroGPU checkpoint, outperforming both rank `32` SVD truncation and decoupled Attention vs MLP splits.
+3. **Algebraic Python Scale Bindings & `KL <= 0.05` Rollback Guard (`harbor_grpo/modal_stage7_atlas_grpo.py`):**
+   Binding target dimensions and back projected anchor diagonals to algebraic Python variables (`half_x = (span_w - post_t) * 0.5; z_top = post_h + lintel_h * 0.5`) eliminated float rounding gaps, lifting `geonodes_arch_join` from `4 / 8` to `8 / 8` and `BlenderGym` to `25 / 25` (`0.00105` PL), while an online `KL <= 0.05` rollback guard automatically reverted two late GRPO KL spikes to preserve `30 / 30` `BlenderBench 30`.
+4. **Fair Read Only `tests/` Harness, Process Group Isolation, and Two GPU `vLLM` + `PyTorch` `AsyncGRPO` (`scripts/run_repo_benchmark.py`, `harbor_grpo/vllm_vlm_lora_worker.py`):**
+   Every subprocess runs in its own process group (`os.killpg`) with `CUDA_VISIBLE_DEVICES=""` and read only `tests/` (`0.0` reward on any `safeagents` block), while GPU 0 (`vLLM 0.23.0` Multi LoRA) and GPU 1 (token masked clipped GRPO with `0` loss on `<|image_pad|>=151655` vision tokens) hot swap LoRA weights via `/dev/shm` in `<0.25s`.
 
 ## Quick Verification and Launch Commands
 
 ```bash
-# 1. Run all 39 local Stage 2 to Stage 6 unit, 3D geometry, VLM mask, safety, and zero leakage tests
+# 1. Run all 50 local Stage 2 to Stage 7 unit, RICE SE(3), FPS Scale Anchor, 3D geometry, and zero leakage tests
 python3 -m pytest -v
 
-# 2. Verify all 25 held out SWE repositories (0/25 buggy -> 25/25 gold patched)
-python3 scripts/run_repo_benchmark.py --verify-suite
+# 2. Curate and verify the Stage 7 unified 0/1/4 view + Scale Anchor dataset (528 rows) on Modal
+modal run harbor_grpo/curate_hf_blender_v7_atlas.py
 
-# 3. Curate and verify the unified permissive Blender 4.2 + GeoNodes dataset on Modal
-modal run harbor_grpo/curate_hf_blender_v6.py
+# 3. Run Stage 7 two GPU Clean Context Keyframe Warmstart + Multimodal AsyncGRPO on Modal
+modal run harbor_grpo/modal_stage7_atlas_grpo.py --max-steps 12
 
-# 4. Run Stage 6 two GPU Qwen2.5 VL 7B 4 view visual AsyncGRPO + Gates 2 to 5 evaluation on Modal
-modal run harbor_grpo/modal_stage6_vl_grpo.py --max-steps 16
+# 4. Run Stage 7 H100 Exact Rank 64 Convex LoRA Pareto selection & Gates 2 to 6 evaluation on Modal
+modal run harbor_grpo/eval_stage7_pareto.py
 
-# 5. Deploy and smoke test the Stage 6 ZeroGPU 4 View Visual + GeoNodes Studio
-modal run space_studio_v6/deploy_space_v6.py
+# 5. Deploy and smoke test the dedicated Stage 7 ZeroGPU Studio (focustiki/eigentiki-v7-studio)
+modal run space_studio_v7/deploy_space_v7.py
 
-# 6. Dry run the Stage 6 Hugging Face Jobs 2x H200 launcher
-bash harbor_grpo/launcher_hf_jobs_v6.sh --dry-run
-
-# 7. Run Stage 5.5 Gemma 2 9B 30/30 5 family polish + BM25 RepoMap SWE bench Verified on Modal
-modal run harbor_grpo/modal_stage5_refinement.py
-
-# 8. Compare Base Gemma 2 9B (0/30) vs focustiki/eigentiki-v5-blender (30/30) across all 30 Blender 4.2 tasks
-modal run harbor_grpo/compare_base_vs_blender.py
+# 6. Dry run the Stage 7 Hugging Face Jobs 2x H200 launcher (--max-lora-rank 64)
+bash harbor_grpo/launcher_hf_jobs_v7.sh --dry-run
 ```
